@@ -1,0 +1,44 @@
+# Staging Keep-alive
+#
+# Pings the Render staging backend's deep health check (/health/?db=1) every
+# 3 days so staging's Supabase free-tier database does not auto-pause (Supabase
+# pauses free projects after ~7 idle days). Plain /health/ does not touch the
+# DB, hence ?db=1.
+#
+# GitHub Actions only runs scheduled workflows from the default branch (`main`),
+# so the cron goes live after the first release-train merge into `main`; until
+# then it can be triggered manually via workflow_dispatch.
+#
+# A red run means staging is down — see docs/OPERATIONS.md.
+
+name: Staging Keep-alive
+
+on:
+  schedule:
+    - cron: "17 6 */3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Ping staging deep health check
+        env:
+          URL: https://fitness-backend-2ux8.onrender.com/health/?db=1
+        run: |
+          for i in $(seq 1 5); do
+            if curl -fsS --max-time 90 "$URL"; then
+              exit 0
+            fi
+            # Render free tier cold-starts in ~30-60s; wait before retrying.
+            if [ "$i" -lt 5 ]; then
+              sleep 30
+            fi
+          done
+          echo "Staging keep-alive failed: $URL did not return 200 after 5 attempts"
+          exit 1

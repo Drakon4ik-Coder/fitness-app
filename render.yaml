@@ -7,6 +7,16 @@ services:
     branch: develop
     plan: free
     region: frankfurt
+    # Wait for GitHub checks (Backend CI) on the develop commit before deploying;
+    # a red commit never ships to staging.
+    autoDeployTrigger: checksPass
+    # Skip mobile/docs-only commits; redeploy when backend code or this blueprint changes.
+    buildFilter:
+      paths:
+        - "apps/backend/**"
+        - "render.yaml"
+    # Stays shallow (no ?db=1): a transient Supabase blip must not make Render
+    # roll back or restart the service.
     healthCheckPath: /health/
 
     envVars:

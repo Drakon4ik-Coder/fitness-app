@@ -7,6 +7,12 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Queue concurrent deploys instead of cancelling in-flight ones: a cancelled
+# compose rebuild leaves prod half-applied.
+concurrency:
+  group: prod-deploy
+  cancel-in-progress: false
+
 jobs:
   deploy:
     # event == 'push' matters: Backend CI also runs on a weekly cron, and a
@@ -27,3 +33,16 @@ jobs:
           cd /home/deployer/symbio
           docker compose -f docker-compose.prod.yml up -d --build
           docker image prune -f
+
+      # Proves both the backend process and its DB came up healthy; a red run
+      # emails the owner.
+      - name: Smoke check
+        run: |
+          for i in $(seq 1 24); do
+            if curl -fsS "http://localhost:8001/health/?db=1"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Prod deploy unhealthy: http://localhost:8001/health/?db=1 did not return 200"
+          exit 1
