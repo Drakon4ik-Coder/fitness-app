@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:fitness_app/features/nutrition/data/api_exceptions.dart';
 import 'package:fitness_app/features/nutrition/data/nutrition_api_service.dart';
@@ -529,6 +531,161 @@ void main() {
 
       expect(store.entries.keys, containsAll(['p1', 'p2']));
       expect(store.cursor, 'cursor-2');
+    });
+
+    test('a page that fails mid-merge commits nothing, keeps the cursor, and '
+        'lands in full on the next pull (KAN-120)', () async {
+      await seedToday();
+      store.failUpsertFor.add('p2');
+      SyncPage page() => SyncPage(
+        entries: [
+          SyncEntry(entry: _serverEntry(uuid: 'p1'), deleted: false),
+          SyncEntry(entry: _serverEntry(uuid: 'p2'), deleted: false),
+        ],
+        nextCursor: 'cursor-1',
+        hasMore: false,
+      );
+      api.deltaPages.add(page());
+
+      await expectLater(repo.refreshDay(today), throwsStateError);
+
+      // The cursor must never move past a change that didn't land locally,
+      // and the page's earlier merges roll back with it.
+      expect(store.cursor, 'cursor-0');
+      expect(store.entries.containsKey('p1'), isFalse);
+
+      // The pinned cursor is what makes this recoverable: the server re-sends
+      // the same page from cursor-0, and this time it lands whole.
+      store.failUpsertFor.clear();
+      api.deltaPages.add(page());
+      await repo.refreshDay(today);
+      expect(store.entries.keys, containsAll(['p1', 'p2']));
+      expect(store.cursor, 'cursor-1');
+    });
+
+    test('a create whose queued op fails leaves no row behind', () async {
+      // Row and op commit together: a pending row with no op would show the
+      // entry yet never sync it, and nothing would ever clear its flag.
+      api.offline = true;
+      store.failEnqueue = true;
+
+      await expectLater(
+        repo.createEntry(
+          food: makeTestFood(backendId: 7),
+          mealType: 'lunch',
+          quantityG: 200,
+          consumedAt: DateTime(today.year, today.month, today.day, 13),
+        ),
+        throwsStateError,
+      );
+
+      expect(store.entries, isEmpty);
+      expect(store.outbox, isEmpty);
+    });
+
+    test('an edit whose queued op fails leaves the row as it was', () async {
+      await seedToday();
+      api.offline = true;
+      store.entries['e'] = makeStoredEntry(uuid: 'e', serverId: 9);
+      final entry = (await repo.readCachedDay(today))!.meals['breakfast']!;
+      store.failEnqueue = true;
+
+      await expectLater(
+        repo.updateEntry(entry.single, quantityG: 80),
+        throwsStateError,
+      );
+
+      expect(store.entries['e']!.quantityG, 100);
+      expect(store.entries['e']!.pending, isFalse);
+      expect(store.outbox, isEmpty);
+    });
+
+    test('a delete whose queued op fails keeps the entry alive', () async {
+      await seedToday();
+      api.offline = true;
+      store.entries['d'] = makeStoredEntry(uuid: 'd', serverId: 4);
+      final entry = (await repo.readCachedDay(today))!.meals['breakfast']!;
+      store.failEnqueue = true;
+
+      await expectLater(repo.deleteEntry(entry.single), throwsStateError);
+
+      expect(store.entries['d']!.deleted, isFalse);
+      expect(store.entries['d']!.pending, isFalse);
+    });
+
+    test('the in-memory fake makes outside calls wait for an open '
+        'transaction, so its rollback never erases them', () async {
+      final gate = Completer<void>();
+      final txn = store.inTransaction((inner) async {
+        await inner.writeSyncCursor('inside');
+        await gate.future;
+        throw StateError('roll back');
+      });
+      // Issued while the transaction is open: like sqflite, it must wait.
+      final outside = store.writeSyncCursor('outside');
+      await Future<void>.delayed(Duration.zero);
+      expect(store.cursor, 'inside');
+
+      gate.complete();
+      await expectLater(txn, throwsStateError);
+      await outside;
+      expect(store.cursor, 'outside');
+    });
+
+    test('the in-memory fake fails where the real store would deadlock '
+        '(KAN-120)', () async {
+      // Guards the guard: a repository change that touches the outer store
+      // inside a transaction must fail here rather than hang on device.
+      await expectLater(
+        store.inTransaction((_) => store.readSyncCursor()),
+        throwsStateError,
+      );
+      await expectLater(
+        store.inTransaction((_) => store.inTransaction((_) async {})),
+        throwsStateError,
+      );
+      // The handed store works, and nested transactions on it join.
+      final value = await store.inTransaction(
+        (txn) => txn.inTransaction((inner) async {
+          await inner.writeSyncCursor('joined');
+          return inner.readSyncCursor();
+        }),
+      );
+      expect(value, 'joined');
+      // Calls outside any transaction are unaffected.
+      expect(await store.readSyncCursor(), 'joined');
+    });
+
+    test('a first-day seed that fails mid-merge leaves the day unseeded '
+        '(KAN-120)', () async {
+      store.cursor = 'cursor-0';
+      final dateKey = NutritionApiService.formatDate(today);
+      Map<String, dynamic> entryJson(String uuid, int id) => {
+        'id': id,
+        'client_uuid': uuid,
+        'meal_type': 'lunch',
+        'consumed_at': '${dateKey}T12:00:00Z',
+        'quantity_g': 100,
+        'kcal': 150,
+        'food_item': {'id': 7, 'name': 'Seed Food', 'kcal_100g': 150},
+      };
+      api.dayPayload = {
+        'date': dateKey,
+        'totals': {'kcal': 300, 'protein_g': 0, 'carbs_g': 0, 'fat_g': 0},
+        'meals': {
+          'breakfast': [],
+          'lunch': [entryJson('seed-1', 1), entryJson('seed-2', 2)],
+          'dinner': [],
+          'snacks': [],
+        },
+      };
+      // The second entry fails after the first already merged.
+      store.failUpsertFor.add('seed-2');
+
+      await expectLater(repo.refreshDay(today), throwsStateError);
+
+      expect(await store.isDaySeeded(dateKey), isFalse);
+      expect(store.entries, isEmpty);
     });
 
     test('keeps a pending local change over an older server delta', () async {
