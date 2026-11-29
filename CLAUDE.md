@@ -66,6 +66,12 @@ Mobile deps: `cd apps/mobile && flutter pub get`.
   decides, then code + security review, PR into `develop`, In Review). See
   `.claude/skills/groom` and `.claude/skills/deliver`; run state lives in the
   gitignored `.agent-runs/`.
+- **PR descriptions:** three top-level sections, in order: `## TL;DR`,
+  `## Problem`, `## Solution`; testing, review findings and merge notes go
+  under Solution (`/deliver` fills it from
+  `.claude/skills/deliver/pr-body-template.md`). GitHub prefills the three
+  sections from `.github/pull_request_template.md`; `gh pr create --body`
+  bypasses it, so follow the structure by hand.
 - **Docs stay true:** a PR that changes structure, endpoints, or conventions
   updates `docs/ARCHITECTURE.md` (and this file if a rule changes) in the
   same PR.
