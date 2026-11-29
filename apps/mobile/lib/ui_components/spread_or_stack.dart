@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import '../ui_system/tokens.dart';
+
 /// A label/value pair that sits on one line pushed to opposite edges while it
 /// fits, and drops [trailing] onto its own line below [leading] once it
 /// doesn't — instead of ellipsizing either side.
@@ -29,6 +31,8 @@ class SpreadOrStack extends StatelessWidget {
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: spacing,
+      // Stacked, the value sits a small gap below the label, not flush.
+      runSpacing: AppSpacing.xs,
       children: [
         FittedBox(fit: BoxFit.scaleDown, child: leading),
         FittedBox(fit: BoxFit.scaleDown, child: trailing),

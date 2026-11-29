@@ -54,6 +54,9 @@ void main() {
 
     final leading = tester.getRect(find.text('LABEL'));
     expect(leading.width, lessThanOrEqualTo(30));
+    // Shorter than its 10px line: shrunk whole, not wrapped onto more lines
+    // or ellipsized at full size.
+    expect(leading.height, lessThan(10));
     expect(tester.takeException(), isNull);
   });
 
