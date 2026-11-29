@@ -1,6 +1,6 @@
 ---
 name: deliver
-description: Deliver groomed KAN tickets as review-ready PRs - Gemini (via the delegate-gemini skill) writes each Subtask in a disposable worktree, this Claude Opus session reviews every diff and makes the calls, then runs make check, a code review and a security review, fixes what they find, and opens a PR into develop whose body carries everything the user needs to review, including every vulnerability found and how it was fixed. Never merges. Use when the user says deliver, build or implement a groomed ticket, work the groomed queue, or invokes /deliver [KAN-<n>]. Step 2 of the idea-to-PR pipeline after /groom.
+description: Deliver groomed KAN tickets as review-ready PRs - Gemini (via the delegate-gemini skill) writes each Subtask in a disposable worktree, this Claude Opus session reviews every diff and makes the calls, then runs make check, a code review and a security review, fixes what they find, and opens a PR into develop whose body carries everything the user needs to review, including every vulnerability found and how it was fixed, then stays with the PR (bot review comments like cubic, merge conflicts, CI) until checks are green, it is mergeable and every review thread is answered and resolved. Never merges. Use when the user says deliver, build or implement a groomed ticket, work the groomed queue, or invokes /deliver [KAN-<n>]. Step 2 of the idea-to-PR pipeline after /groom.
 ---
 
 # Deliver groomed tickets (spec → PR)
@@ -193,16 +193,83 @@ On the feature branch, after all units are committed:
 
 ## Phase 4 — Open the PR (review gate)
 
-1. Push the branch (`git push -u origin <branch>`; never force-push).
-2. Write `<run-dir>/pr-body.md` from `pr-body-template.md` in this skill's
+1. Catch up with develop first: `git fetch origin` and
+   `git merge origin/develop` into the feature branch (merge, never rebase:
+   no force-push). Resolve conflicts by keeping both intents: develop's
+   change and this ticket's. Then re-run the stacks' checks. Other PRs land on
+   develop while a ticket is in flight, so a PR opened without this step
+   is often born `CONFLICTING`.
+2. Push the branch (`git push -u origin <branch>`; never force-push).
+3. Write `<run-dir>/pr-body.md` from `pr-body-template.md` in this skill's
    folder, filled from the ticket and the ledger. Every section must be
    concrete; delete a subsection only if it truly has nothing (say "none").
-3. `"$GH" pr create --base develop --head <branch> --title "<one-liner> (KAN-<n>)" --body-file <run-dir>/pr-body.md`.
-4. Transition the parent and its Subtasks to **In Review**; comment
+4. `"$GH" pr create --base develop --head <branch> --title "<one-liner> (KAN-<n>)" --body-file <run-dir>/pr-body.md`.
+5. Transition the parent and its Subtasks to **In Review**; comment
    `PR: <url>` on the parent.
-5. If the PR shows no Backend/Mobile CI checks, check
+6. If the PR shows no Backend/Mobile CI checks, check
    `"$GH" workflow list --all` for `disabled_inactivity` before anything else.
-6. **Never** merge, push to develop/main, or delete the feature branch.
+7. **Never** merge, push to develop/main, or delete the feature branch.
+
+## Phase 5 — Follow through on the PR (not done until this is)
+
+Opening the PR is not the end. Bot reviewers (cubic, GitGuardian) and CI
+post after the PR exists, and develop keeps moving. A delivered PR has
+**all checks green, `mergeStateStatus: CLEAN`, and zero unresolved review
+threads**. The one acceptable exception is `BLOCKED` when the only thing
+missing is the user's own approving review; say exactly that in the
+summary. `mergeable: MERGEABLE` alone is not enough, because it only means
+there's no conflict. Anything less is reported as not done.
+
+1. Bind the PR to this session (`ccd_pr` `get_status`, then `bind_pr` if
+   it isn't bound) and turn on **Auto-fix** with `ccd_pr` `set_monitor`
+   (`auto_fix: true`, the PR url), so the app wakes this session on CI
+   failures, merge conflicts and review comments. Don't poll CI yourself.
+2. **Read the real state** on every wake-up, and once more right before the
+   final summary. Each Bash call starts with
+   `GH="/c/Program Files/GitHub CLI/gh.exe";` (shell variables don't
+   persist and `gh` isn't on PATH):
+   - Checks and merge state:
+     `"$GH" pr view <n> --json mergeable,mergeStateStatus,statusCheckRollup`
+   - Review threads. `gh pr view` has no resolution state, so this query is
+     the only source of truth for threads. Repeat it with
+     `-f after=<endCursor>` until `hasNextPage` is false:
+     ```bash
+     "$GH" api graphql -F n=<n> -f query='query($n:Int!,$after:String){repository(owner:"Drakon4ik-Coder",name:"fitness-app"){pullRequest(number:$n){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved path line comments(first:100){totalCount nodes{databaseId author{login} body createdAt}}}}}}}'
+     ```
+   Bot comments count the same as human ones. Read each unresolved thread's
+   **whole** conversation, not just its first comment: a reviewer's later
+   reply can add or change what's asked. Reply to the first comment's
+   `databaseId`. If a thread's `totalCount` is over 100, page it with
+   `node(id:<thread id>){... on PullRequestReviewThread{comments(first:100,after:<cursor>){...}}}`.
+3. **Each unresolved thread** is a finding. Log it in the ledger as
+   `FINDING B<n>`, then:
+   - **Fix it**: small fixes yourself, larger ones through Gemini, under
+     the same gate. Run the affected stack's checks, commit, and push.
+     Only after the push, reply with the commit SHA.
+   - **Or decline it** with a reason. Anything out of scope gets a KAN
+     follow-up ticket; name it in the reply.
+
+   Then resolve the thread with its `id` from step 2:
+   ```bash
+   GH="/c/Program Files/GitHub CLI/gh.exe"; "$GH" api graphql -f t=<thread id> -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' --jq .data.resolveReviewThread.thread.isResolved
+   ```
+   It must print `true`.
+   Never leave a thread silent, and never resolve a thread whose fix
+   hasn't been pushed. Replies go through
+   `"$GH" api repos/<owner>/<repo>/pulls/<n>/comments/<databaseId>/replies -F body=@<file>`.
+   Write the body to a file, never inline it.
+4. **Conflicts**: merge `origin/develop` into the branch again (as in
+   Phase 4.1). Conflict resolutions are new code, so run the checks and the
+   `code-review` skill at `high` on the merge commit's resolved hunks
+   (`git diff <merge>^1 <merge>`, limited to the conflicted files). If a
+   resolution touches auth, sync or endpoints, also run Phase 3's security
+   checklist on it. Then push.
+5. After **every** triage round, including one where you only declined
+   comments and pushed nothing, update `pr-body.md` (findings table, open
+   items, follow-ups) and run `"$GH" pr edit <n> --body-file`. Every claim in
+   the body must still be true.
+6. Phase 3's "at most once more" re-review limit applies to your own
+   reviews, not to external review comments: answer every one of them.
 
 ## Failure handling
 
@@ -215,8 +282,11 @@ and move on to the next ticket.
 
 ## Final summary (always)
 
-Per ticket: key → branch → PR URL → `make check` result → findings
-(found / fixed / open) → which parts Gemini vs Claude wrote. Then skipped or
-blocked tickets with reasons, and "ready for your review". Mention that the
-user can type `/steward` in a session on the branch (or turn on Auto-fix in
-the app) to have CI failures and review comments handled while they review.
+Per ticket: key → branch → PR URL → `make check` result → PR state (checks and
+`mergeStateStatus` from a fresh `"$GH" pr view`, and the unresolved-thread
+count from the Phase 5.2 GraphQL query; never from memory) → findings, including bot review comments
+(found / fixed / declined with ticket / open) → which parts Gemini vs Claude wrote. Then skipped or
+blocked tickets with reasons, and "ready for your review". If a reviewer
+bot's run is still pending when you finish, say so plainly: the PR is
+not yet fully reviewed, and Auto-fix (Phase 5.1) will wake this session
+when the comments land.
