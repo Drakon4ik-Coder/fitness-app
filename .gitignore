@@ -5,6 +5,11 @@ apps/backend/media
 .claude/settings.local.json
 .agent-runs/
 
+# Coverage output (KAN-125).
+.coverage
+coverage.xml
+htmlcov/
+
 # Mutation testing output (KAN-130)
 apps/backend/mutants/
 apps/mobile/mutation-test-report/
