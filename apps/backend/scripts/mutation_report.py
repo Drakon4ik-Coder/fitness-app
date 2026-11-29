@@ -36,9 +36,11 @@ def main() -> None:
     # A timeout means the mutant made the tests hang, which a test run
     # notices, so it counts as caught (Stryker's definition). No-test mutants
     # sit in code no selected test reaches; they count against the score like
-    # survivors, since nothing would catch them either.
+    # survivors, since nothing would catch them either. Suspicious means the
+    # test run ended with an exit code mutmut can't classify: no verdict, so
+    # it counts as not caught rather than vanishing from the denominator.
     detected = stats["killed"] + stats["timeout"]
-    tested = detected + stats["survived"] + stats["no_tests"]
+    tested = detected + stats["survived"] + stats["no_tests"] + stats["suspicious"]
     score = 100 * detected / tested if tested else 0.0
 
     lines = [
