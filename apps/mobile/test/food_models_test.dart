@@ -320,4 +320,110 @@ void main() {
     });
     expect(unverified.isCommunityVerified, isFalse);
   });
+
+  group('trimmed raw excerpts (KAN-122)', () {
+    test('isTrimmedRawSource recognizes only the backend marker', () {
+      expect(isTrimmedRawSource('{"_trimmed": true}'), isTrue);
+      expect(isTrimmedRawSource('{"product": {}}'), isFalse);
+      expect(isTrimmedRawSource('{"_trimmed": "yes"}'), isFalse);
+      expect(isTrimmedRawSource('not json'), isFalse);
+      expect(isTrimmedRawSource(''), isFalse);
+    });
+
+    test('fromBackendDetail derives the same pieces and cooked basis from the '
+        'excerpt as from the full blob', () {
+      final product = <String, dynamic>{
+        'serving_size': '2 eggs (100 g)',
+        'categories_tags': ['en:meats', 'en:beef'],
+        'ecoscore_data': {
+          'agribalyse': {'agribalyse_food_code': '6250', 'co2_total': 4.1},
+        },
+      };
+      final full = <String, dynamic>{
+        'product': {
+          ...product,
+          'nutriments': {for (var i = 0; i < 50; i++) 'n$i': i},
+          'images': {'front_en': {}},
+        },
+      };
+      final trimmed = <String, dynamic>{
+        'product': {
+          'serving_size': product['serving_size'],
+          'categories_tags': product['categories_tags'],
+          'ecoscore_data': {
+            'agribalyse': {'agribalyse_food_code': '6250'},
+          },
+        },
+        '_trimmed': true,
+      };
+      FoodItem detail(Map<String, dynamic> raw) =>
+          FoodItem.fromBackendDetail(<String, dynamic>{
+            'id': 7,
+            'name': 'Lean Beef Steak Mince',
+            'protein_g_100g': 29,
+            'raw_source_json': raw,
+          });
+
+      final fromFull = detail(full);
+      final fromTrimmed = detail(trimmed);
+      expect(fromTrimmed.gramsPerPiece, isNotNull);
+      expect(fromTrimmed.gramsPerPiece, fromFull.gramsPerPiece);
+      expect(fromTrimmed.pieceUnit, fromFull.pieceUnit);
+      expect(fromTrimmed.isCookedBasis, isTrue);
+      expect(fromTrimmed.isCookedBasis, fromFull.isCookedBasis);
+    });
+
+    // Cooked basis has two independent signals; the test above sets both, so
+    // an excerpt that dropped either one would still pass it. Each case below
+    // relies on exactly one signal (the other is absent or doesn't apply).
+    FoodItem cookedDetail(Map<String, dynamic> product, {bool trim = false}) {
+      final agribalyse =
+          (product['ecoscore_data'] as Map?)?['agribalyse'] as Map?;
+      final raw = trim
+          ? <String, dynamic>{
+              'product': {
+                if (product.containsKey('categories_tags'))
+                  'categories_tags': product['categories_tags'],
+                if (agribalyse != null)
+                  'ecoscore_data': {
+                    'agribalyse': {
+                      'agribalyse_food_code':
+                          agribalyse['agribalyse_food_code'],
+                    },
+                  },
+              },
+              '_trimmed': true,
+            }
+          : <String, dynamic>{'product': product};
+      return FoodItem.fromBackendDetail(<String, dynamic>{
+        'id': 7,
+        'name': 'Steak',
+        'protein_g_100g': 29,
+        'raw_source_json': raw,
+      });
+    }
+
+    test('the excerpt keeps the CIQUAL signal on its own', () {
+      // No meat category tags, so only the Agribalyse code 6250 (raw beef,
+      // 21.9 g protein) can mark 29 g as cooked: 29 / 21.9 >= 1.25.
+      final product = <String, dynamic>{
+        'categories_tags': ['en:groceries'],
+        'ecoscore_data': {
+          'agribalyse': {'agribalyse_food_code': '6250', 'co2_total': 4.1},
+        },
+      };
+      expect(cookedDetail(product).isCookedBasis, isTrue);
+      expect(cookedDetail(product, trim: true).isCookedBasis, isTrue);
+    });
+
+    test('the excerpt keeps the category signal on its own', () {
+      // No Agribalyse match, so only the fresh-meat tags plus protein above
+      // the raw ceiling (25 g) can mark it as cooked.
+      final product = <String, dynamic>{
+        'categories_tags': ['en:meats', 'en:beef'],
+      };
+      expect(cookedDetail(product).isCookedBasis, isTrue);
+      expect(cookedDetail(product, trim: true).isCookedBasis, isTrue);
+    });
+  });
 }

@@ -210,3 +210,31 @@ def test_ingest_rejects_custom_source() -> None:
     )
 
     assert response.status_code == 400
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_short_typeahead_queries_match_the_start_only() -> None:
+    # Trigram indexes can't serve a 1-2 character substring search, so short
+    # queries match the start of the name or brand (KAN-121); 3+ characters
+    # still match anywhere.
+    client = _auth_client("short@example.com")
+    for external_id, name, brands in [
+        ("1", "Eggs, free range", ""),
+        ("2", "Scrambled eggs", ""),
+        ("3", "Oat milk", "Eggleston Farm"),
+    ]:
+        FoodItem.objects.create(
+            source=FoodItem.SOURCE_OPEN_FOOD_FACTS,
+            external_id=external_id,
+            name=name,
+            brands=brands,
+            raw_source_json={},
+        )
+
+    def names(query: str) -> set[str]:
+        response = client.get("/api/v1/foods/typeahead", {"q": query})
+        return {row["name"] for row in response.data}
+
+    assert names("eg") == {"Eggs, free range", "Oat milk"}
+    assert names("egg") == {"Eggs, free range", "Scrambled eggs", "Oat milk"}
