@@ -74,6 +74,7 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.1
   flutter_native_splash: ^2.4.1
+  sqflite_common_ffi: ^2.4.0+3
 
 # App icon generation config. Run: dart run flutter_launcher_icons
 flutter_launcher_icons:
@@ -113,6 +114,11 @@ flutter:
   assets:
     - assets/brand/
     - assets/bar/
+    # Bundled so text renders in the brand fonts on a first, offline launch
+    # and the app never calls fonts.gstatic.com (KAN-123). Only the variants
+    # LuminaHealthTheme requests; theme_fonts_test.dart fails if one is
+    # missing. Files are named <Family>-<Variant>.ttf for google_fonts.
+    - assets/google_fonts/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

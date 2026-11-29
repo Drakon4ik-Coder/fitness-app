@@ -5,14 +5,26 @@ import 'auth_service.dart';
 import 'environment.dart';
 
 class GoogleAuthService {
-  bool _initialized = false;
+  /// [signIn] is injectable for tests; the plugin's singleton otherwise.
+  GoogleAuthService({GoogleSignIn? signIn})
+    : _signIn = signIn ?? GoogleSignIn.instance;
 
-  Future<void> _ensureInitialized() async {
-    if (_initialized) return;
-    await GoogleSignIn.instance.initialize(
+  final GoogleSignIn _signIn;
+
+  /// One initialization per [GoogleSignIn] instance, shared by every
+  /// service. The plugin documents a second `initialize` call on the same
+  /// instance as undefined behavior, and each `LoginPage` (a new one after
+  /// every logout) builds its own service around the one plugin singleton.
+  static final Expando<Future<void>> _initializations = Expando();
+
+  Future<void> _ensureInitialized() {
+    // A failed initialization stays cached too: retrying it would be the
+    // second call the plugin forbids. Its failures are configuration errors
+    // (a missing server client id), which a retry can't fix anyway; every
+    // later sign-in reports the same error until the app restarts.
+    return _initializations[_signIn] ??= _signIn.initialize(
       serverClientId: EnvironmentConfig.googleServerClientId,
     );
-    _initialized = true;
   }
 
   /// Show the native account picker.
@@ -20,7 +32,7 @@ class GoogleAuthService {
   Future<String?> signInAndGetToken() async {
     await _ensureInitialized();
     try {
-      final account = await GoogleSignIn.instance.authenticate(
+      final account = await _signIn.authenticate(
         scopeHint: const ['email', 'profile'],
       );
       final idToken = account.authentication.idToken;

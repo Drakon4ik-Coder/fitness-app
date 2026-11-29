@@ -1,7 +1,10 @@
 import 'dart:async' show unawaited;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'core/app_log.dart';
@@ -17,7 +20,13 @@ import 'features/main_shell.dart';
 import 'ui_components/ui_components.dart';
 import 'ui_system/lumina_health_theme.dart';
 
+// coverage:ignore-start
+// Process bootstrap: runApp plus optional Sentry init. It runs on every app
+// launch and can't run inside a widget test (it would replace the test's own
+// binding), so it's excluded from the coverage gate (KAN-131). Everything it
+// launches (FitnessApp and down) is covered by the widget tests.
 Future<void> main() async {
+  _configureFonts();
   // Crash reporting is opt-in per build (--dart-define=SENTRY_DSN=...) and
   // never enabled for local runs: dev sessions against localhost would only
   // add noise to the shared Sentry projects. Staging and prod builds report
@@ -54,6 +63,25 @@ Future<void> main() async {
     },
   );
 }
+// coverage:ignore-end
+
+/// The theme's font variants ship as assets (KAN-123): text renders in the
+/// brand fonts even on a first, offline launch, and the app never calls
+/// fonts.gstatic.com. Runtime fetching is off so a variant missing from the
+/// bundle fails loudly (see theme_fonts_test.dart) instead of silently
+/// downloading. The OFL requires the license text to travel with the fonts.
+void _configureFonts() {
+  GoogleFonts.config.allowRuntimeFetching = false;
+  LicenseRegistry.addLicense(() async* {
+    for (final (family, file) in const [
+      ('Inter', 'Inter-OFL.txt'),
+      ('Space Grotesk', 'SpaceGrotesk-OFL.txt'),
+    ]) {
+      final text = await rootBundle.loadString('assets/google_fonts/$file');
+      yield LicenseEntryWithLineBreaks([family], text);
+    }
+  });
+}
 
 class FitnessApp extends StatelessWidget {
   const FitnessApp({super.key, this.versionService});
@@ -75,16 +103,40 @@ class FitnessApp extends StatelessWidget {
   }
 }
 
+/// Builds the signed-in shell; injectable so tests can stand in for
+/// [MainShell], which opens the on-device databases.
+typedef ShellBuilder =
+    Widget Function(
+      String accessToken,
+      Future<void> Function() onLogout,
+      AuthInterceptor? authInterceptor,
+    );
+
 class AuthGate extends StatefulWidget {
-  const AuthGate({super.key});
+  const AuthGate({
+    super.key,
+    this.authStorage,
+    this.authService,
+    this.shellBuilder,
+  });
+
+  final AuthStorage? authStorage;
+  final AuthService? authService;
+  final ShellBuilder? shellBuilder;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
 }
 
 class _AuthGateState extends State<AuthGate> {
-  final AuthStorage _authStorage = AuthStorage();
-  final AuthService _authService = AuthService();
+  // Read through the current widget, so a rebuilt AuthGate with other
+  // injected dependencies is honored; the defaults are created once.
+  AuthStorage? _defaultAuthStorage;
+  AuthService? _defaultAuthService;
+  AuthStorage get _authStorage =>
+      widget.authStorage ?? (_defaultAuthStorage ??= AuthStorage());
+  AuthService get _authService =>
+      widget.authService ?? (_defaultAuthService ??= AuthService());
 
   bool _isLoading = true;
   String? _accessToken;
@@ -202,11 +254,17 @@ class _AuthGateState extends State<AuthGate> {
     return PolicyConsentGate(
       accessToken: _accessToken!,
       authService: _authService,
-      child: MainShell(
-        accessToken: _accessToken!,
-        onLogout: _handleLogout,
-        authInterceptor: _authInterceptor,
-      ),
+      child:
+          widget.shellBuilder?.call(
+            _accessToken!,
+            _handleLogout,
+            _authInterceptor,
+          ) ??
+          MainShell(
+            accessToken: _accessToken!,
+            onLogout: _handleLogout,
+            authInterceptor: _authInterceptor,
+          ),
     );
   }
 }

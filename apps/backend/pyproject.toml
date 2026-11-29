@@ -20,7 +20,8 @@ dependencies = [
     "whitenoise (>=6.10.0,<7.0.0)",
     "pillow (>=11.0.0,<12.0.0)",
     "google-auth (>=2.53.0,<3.0.0)",
-    "requests (>=2.32.0,<3.0.0)"
+    "requests (>=2.32.0,<3.0.0)",
+    "redis (>=5.2,<7.0)"
 ]
 
 
@@ -41,6 +42,26 @@ black = "^25.1.0"
 mypy = "^1.18.1"
 django-stubs = "^5.2.4"
 djangorestframework-stubs = "^3.16.2"
+
+[tool.coverage.run]
+# Coverage gate (KAN-125): app code only — tests, migrations and the
+# entrypoint/settings modules no test imports would just skew the number.
+branch = true
+source = ["."]
+omit = [
+    "*/migrations/*",
+    "tests/*",
+    "manage.py",
+    "config/asgi.py",
+    "config/wsgi.py",
+    "config/settings/local.py",
+    "config/settings/prod.py",
+    "config/settings/test.py",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
 
 [tool.ruff.lint]
 # Defaults (E4/E7/E9, F) plus: full pycodestyle, import sorting (replaces
@@ -71,3 +92,25 @@ ignore_missing_imports = true
 
 [tool.django-stubs]
 django_settings_module = "config.settings.test"
+
+# Mutation testing (KAN-130). CI only: mutmut needs fork(), which Windows
+# lacks. See .github/workflows/mutation.yml. Every Django app is copied so the
+# project imports; only the sync/day logic is mutated, and only the nutrition
+# tests run against each mutant.
+[tool.mutmut]
+source_paths = ["accounts", "config", "foods", "nutrients", "nutrition", "preferences"]
+only_mutate = ["nutrition/views.py", "nutrition/utils.py"]
+also_copy = ["tests", "manage.py", "pytest.ini"]
+mutate_only_covered_lines = true
+# Only these files run against mutants; a test file missing here kills
+# nothing. The workflow fails if a tests/test_nutrition_*.py is left out.
+pytest_add_cli_args_test_selection = [
+    "tests/test_nutrition_day_log.py",
+    "tests/test_nutrition_day_timezone.py",
+    "tests/test_nutrition_entry_edit.py",
+    "tests/test_nutrition_meal_times.py",
+    "tests/test_nutrition_meal_times_cache.py",
+    "tests/test_nutrition_mutation_gaps.py",
+    "tests/test_nutrition_nutrients.py",
+    "tests/test_nutrition_sync.py",
+]
