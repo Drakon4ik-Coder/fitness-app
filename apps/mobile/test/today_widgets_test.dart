@@ -151,7 +151,21 @@ void main() {
       final tops = _barTops(tester);
       expect(tops, hasLength(3));
       expect(tops.toSet(), hasLength(1));
-      expect(find.text('SATURATED FAT'), findsOneWidget);
+      // Level bars alone would also pass if every tile stayed on one line and
+      // shrank; check that each tile really stacked its value under its label.
+      for (final (label, value) in [
+        ('PROTEIN', '60g'),
+        ('SATURATED FAT', '12g'),
+        ('FAT', '31g'),
+      ]) {
+        final labelRect = tester.getRect(find.text(label));
+        final valueRect = tester.getRect(find.text(value));
+        expect(
+          valueRect.top,
+          greaterThanOrEqualTo(labelRect.bottom),
+          reason: label,
+        );
+      }
       expect(tester.takeException(), isNull);
     });
 
