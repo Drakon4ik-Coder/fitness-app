@@ -58,6 +58,7 @@ void main() {
   testWidgets('an empty day shows the empty state', (tester) async {
     await _pump(tester, entries: const []);
     expect(find.text('TODAY'), findsOneWidget);
+    expect(find.text('No foods logged yet'), findsOneWidget);
     expect(
       find.text('Tap any nutrient to see its top food sources.'),
       findsNothing,
@@ -90,9 +91,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(requested, ['Mystery']);
-    // The page dropped the stale server map and re-aggregated on-device:
-    // 50 mg (orange) + 140 mg (fixed mystery) = 190 mg.
-    expect(find.textContaining('190'), findsWidgets);
+    // Close the sheet: it recomputes from the edited entries on its own, so a
+    // 190 inside it wouldn't prove the page dropped the stale server map.
+    Navigator.of(tester.element(find.text('Mystery'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Mystery'), findsNothing);
+    // The page re-aggregated on-device: 50 mg (orange) + 140 mg = 190 mg.
+    expect(find.textContaining('190'), findsOneWidget);
   });
 
   testWidgets('a cancelled edit leaves the day untouched', (tester) async {

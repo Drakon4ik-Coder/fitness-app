@@ -32,8 +32,11 @@ class _LoginPageState extends State<LoginPage> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
-  late final GoogleAuthService _googleAuth =
-      widget.googleAuth ?? GoogleAuthService();
+  // Read through the current widget, so a rebuilt LoginPage with another
+  // (or no) injected service is honored; the default is created once.
+  GoogleAuthService? _defaultGoogleAuth;
+  GoogleAuthService get _googleAuth =>
+      widget.googleAuth ?? (_defaultGoogleAuth ??= GoogleAuthService());
 
   bool _isLoading = false;
   bool _isResending = false;

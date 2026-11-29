@@ -105,5 +105,6 @@ void main() {
 
     expect(find.byType(LoginPage), findsOneWidget);
     expect(await AuthStorage().getAccessToken(), isNull);
+    expect(await AuthStorage().getRefreshToken(), isNull);
   });
 }

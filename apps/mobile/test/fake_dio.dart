@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,44 +12,51 @@ FakeReply ok([Object? data]) => (status: 200, data: data);
 FakeReply status(int code, [Object? data]) => (status: code, data: data);
 
 /// A Dio answered in-process by [handler] (KAN-131): no network, real Dio
-/// semantics. Non-2xx replies reject as bad responses (so error interceptors
-/// such as AuthInterceptor run); throwing a [DioException] from [handler]
-/// simulates transport failures. Every request is appended to [log].
+/// semantics. The reply comes from Dio's transport layer (an
+/// [HttpClientAdapter]), so every interceptor the code under test adds, such
+/// as AuthInterceptor attaching the token, runs exactly as on a device, on
+/// requests and on responses. Non-2xx replies reject as bad responses;
+/// throwing a [DioException] from [handler] simulates transport failures.
+/// Every request, as finally sent, is appended to [log].
 Dio scriptedDio(
   FutureOr<FakeReply> Function(RequestOptions request) handler, {
   List<RequestOptions>? log,
 }) {
-  final dio = Dio(BaseOptions(baseUrl: 'http://test.local'));
-  dio.interceptors.add(
-    InterceptorsWrapper(
-      onRequest: (options, requestHandler) async {
-        log?.add(options);
-        try {
-          final reply = await handler(options);
-          final response = Response<Object?>(
-            requestOptions: options,
-            statusCode: reply.status,
-            data: reply.data,
-          );
-          if (reply.status >= 200 && reply.status < 300) {
-            requestHandler.resolve(response);
-          } else {
-            requestHandler.reject(
-              DioException.badResponse(
-                statusCode: reply.status,
-                requestOptions: options,
-                response: response,
-              ),
-              true,
-            );
-          }
-        } on DioException catch (error) {
-          requestHandler.reject(error, true);
-        }
+  return Dio(BaseOptions(baseUrl: 'http://test.local'))
+    ..httpClientAdapter = _ScriptedAdapter(handler, log);
+}
+
+class _ScriptedAdapter implements HttpClientAdapter {
+  _ScriptedAdapter(this._handler, this._log);
+
+  final FutureOr<FakeReply> Function(RequestOptions request) _handler;
+  final List<RequestOptions>? _log;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    _log?.add(options);
+    final reply = await _handler(options);
+    final data = reply.data;
+    if (data is List<int>) {
+      return ResponseBody.fromBytes(data, reply.status);
+    }
+    // Encoded as JSON so Dio decodes it back to the same value (a map, a
+    // list, a bare string, null), as it would a real server's JSON body.
+    return ResponseBody.fromString(
+      jsonEncode(data),
+      reply.status,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
       },
-    ),
-  );
-  return dio;
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 /// A transport-level failure (no HTTP response): offline, DNS, timeout.

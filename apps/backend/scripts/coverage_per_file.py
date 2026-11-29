@@ -10,6 +10,7 @@ coverage.py's own report (lines and branches combined).
 """
 
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -52,7 +53,9 @@ def main() -> None:
     )
     print(f"Per-file floor {floor:.2f}% across {len(files)} files.")
     for percent, path in below:
-        print(f"Below the per-file floor: {path} {percent:.1f}%")
+        # Truncated, never rounded up: 59.996% must not print as the 60% floor.
+        shown = math.floor(percent * 100) / 100
+        print(f"Below the per-file floor: {path} {shown:.2f}%")
     if below:
         sys.exit(1)
 

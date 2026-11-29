@@ -120,7 +120,7 @@ void _check(List<String> args) {
   stdout.writeln('Least-covered files:');
   for (final entry in weakest.take(10)) {
     final (fileHit, fileFound) = entry.value;
-    final filePercent = (100 * fileHit / fileFound).toStringAsFixed(1);
+    final filePercent = _percentText(fileHit, fileFound);
     stdout.writeln('  $filePercent%  ${entry.key} ($fileHit/$fileFound)');
   }
   stdout.writeln(
@@ -140,7 +140,7 @@ void _check(List<String> args) {
     final (fileHit, fileFound) = entry.value;
     stderr.writeln(
       'Below the per-file floor: ${entry.key} '
-      '${(100 * fileHit / fileFound).toStringAsFixed(1)}% '
+      '${_percentText(fileHit, fileFound)}% '
       '($fileHit/$fileFound)',
     );
   }
@@ -150,3 +150,8 @@ void _check(List<String> args) {
   }
   if (belowFileFloor.isNotEmpty) exit(1);
 }
+
+/// [hit]/[found] as a percentage, truncated (never rounded up) to two
+/// decimals, so a file at 79.996% can't print as the 80% floor it failed.
+String _percentText(int hit, int found) =>
+    ((10000 * hit / found).floor() / 100).toStringAsFixed(2);

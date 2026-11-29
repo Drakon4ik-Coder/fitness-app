@@ -110,9 +110,20 @@ void main() {
 
   testWidgets('the eye icon reveals the password', (tester) async {
     await _open(tester, _ScriptedAuthService());
+    bool passwordHidden() => tester
+        .widget<EditableText>(
+          find.descendant(
+            of: find.byType(TextFormField).at(1),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .obscureText;
+    expect(passwordHidden(), isTrue);
+
     await tester.tap(find.byIcon(Icons.visibility_off_outlined));
     await tester.pump();
     expect(find.byIcon(Icons.visibility_outlined), findsOneWidget);
+    expect(passwordHidden(), isFalse);
   });
 
   testWidgets('a legal link that cannot open says so', (tester) async {

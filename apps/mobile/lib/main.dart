@@ -107,8 +107,14 @@ class AuthGate extends StatefulWidget {
 }
 
 class _AuthGateState extends State<AuthGate> {
-  late final AuthStorage _authStorage = widget.authStorage ?? AuthStorage();
-  late final AuthService _authService = widget.authService ?? AuthService();
+  // Read through the current widget, so a rebuilt AuthGate with other
+  // injected dependencies is honored; the defaults are created once.
+  AuthStorage? _defaultAuthStorage;
+  AuthService? _defaultAuthService;
+  AuthStorage get _authStorage =>
+      widget.authStorage ?? (_defaultAuthStorage ??= AuthStorage());
+  AuthService get _authService =>
+      widget.authService ?? (_defaultAuthService ??= AuthService());
 
   bool _isLoading = true;
   String? _accessToken;

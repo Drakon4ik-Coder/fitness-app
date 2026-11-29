@@ -50,8 +50,9 @@ void main() {
       final first = await db.upsertFood(_food(kcal: null));
       expect(first.localId, isNotNull);
 
+      // A different external id, so only the shared barcode can match.
       final merged = await db.upsertFood(
-        _food(externalId: 'off-1', kcal: 380, name: 'Rolled oats'),
+        _food(externalId: 'off-2', kcal: 380, name: 'Rolled oats'),
       );
       expect(merged.localId, first.localId);
       expect(merged.name, 'Rolled oats');
@@ -87,6 +88,18 @@ void main() {
       expect((await db.fetchByBarcode('b'))!.name, 'B');
     },
   );
+
+  test('a batch that fails part-way stores none of it', () async {
+    await expectLater(
+      db.upsertFoods([
+        _food(name: 'C', externalId: 'c', barcode: 'c'),
+        _UnstorableFood(),
+      ]),
+      throwsStateError,
+    );
+    // One transaction: the row written before the failure rolled back too.
+    expect(await db.fetchByBarcode('c'), isNull);
+  });
 
   test('search is case-insensitive and ranks recently used first', () async {
     final rarely = await db.upsertFood(
@@ -220,4 +233,21 @@ void main() {
     expect(upgraded.gramsPerPiece, 50);
     expect(upgraded.pieceUnit, 'bar');
   });
+}
+
+/// A food whose row can't be built, to fail a batch upsert part-way.
+class _UnstorableFood extends FoodItem {
+  _UnstorableFood()
+    : super(
+        source: offSource,
+        externalId: 'boom',
+        barcode: 'boom',
+        name: 'Boom',
+        brands: '',
+        rawSourceJson: '{}',
+      );
+
+  @override
+  Map<String, Object?> toDbMap({bool includeId = false}) =>
+      throw StateError('row can not be built');
 }

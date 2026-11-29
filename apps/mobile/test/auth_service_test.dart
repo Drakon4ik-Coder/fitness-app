@@ -69,7 +69,7 @@ void main() {
         final service = AuthService(dio: scriptedDio((_) => reply));
         await expectLater(
           service.login(email: 'e', password: 'p'),
-          throwsA(isA<AuthException>()),
+          throwsA(authError('Unable to sign in. Please try again later.')),
         );
       }
       final typed = AuthService(dio: scriptedDio((_) => ok({'access': 1})));
@@ -105,10 +105,7 @@ void main() {
       const later = 'Unable to sign in with Google. Please try again later.';
       for (final reply in [status(503), ok({})]) {
         final service = AuthService(dio: scriptedDio((_) => reply));
-        await expectLater(
-          service.googleLogin('id'),
-          throwsA(isA<AuthException>()),
-        );
+        await expectLater(service.googleLogin('id'), throwsA(authError(later)));
       }
       await expectLater(
         AuthService(dio: BrokenDio()).googleLogin('id'),
@@ -130,7 +127,7 @@ void main() {
       ]) {
         await expectLater(
           AuthService(dio: dio).refresh('r'),
-          throwsA(isA<AuthException>()),
+          throwsA(authError(expired)),
         );
       }
       await expectLater(
