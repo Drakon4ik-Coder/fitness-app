@@ -23,6 +23,50 @@ const _protein = NutrientSpec(
   dailyTarget: 100,
 );
 
+const _fat = NutrientSpec(
+  key: 'fat',
+  offKey: 'fat',
+  label: 'Fat',
+  unit: 'g',
+  group: NutrientGroup.macros,
+  dailyTarget: 70,
+);
+
+const _saturatedFat = NutrientSpec(
+  key: 'saturated-fat',
+  offKey: 'saturated-fat',
+  label: 'Saturated fat',
+  unit: 'g',
+  group: NutrientGroup.macros,
+  dailyTarget: 20,
+);
+
+/// Pumps [card] on a 390x844 phone at [textScale].
+Future<void> _pumpCardOnPhone(
+  WidgetTester tester,
+  Widget card, {
+  double textScale = 1.0,
+}) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MediaQuery(
+      data: MediaQueryData(
+        size: const Size(390, 844),
+        textScaler: TextScaler.linear(textScale),
+      ),
+      child: _host(Padding(padding: const EdgeInsets.all(16), child: card)),
+    ),
+  );
+}
+
+/// Top edge of every focus tile's progress bar, left to right.
+List<double> _barTops(WidgetTester tester) => [
+  for (final element in find.byType(LinearProgressIndicator).evaluate())
+    tester.getRect(find.byWidget(element.widget)).top,
+];
+
 void main() {
   testWidgets('PendingSyncChip pluralizes its count', (tester) async {
     await tester.pumpWidget(_host(const PendingSyncChip(count: 1)));
@@ -35,6 +79,17 @@ void main() {
   testWidgets('DailyLogsHeader shows the day entry count', (tester) async {
     await tester.pumpWidget(_host(const DailyLogsHeader(totalEntries: 4)));
     expect(find.text('4 entries'), findsOneWidget);
+  });
+
+  testWidgets('DailyLogsHeader pluralizes its count', (tester) async {
+    await tester.pumpWidget(_host(const DailyLogsHeader(totalEntries: 1)));
+    expect(find.text('1 entry'), findsOneWidget);
+
+    await tester.pumpWidget(_host(const DailyLogsHeader(totalEntries: 2)));
+    expect(find.text('2 entries'), findsOneWidget);
+
+    await tester.pumpWidget(_host(const DailyLogsHeader(totalEntries: 0)));
+    expect(find.text('0 entries'), findsOneWidget);
   });
 
   group('FocusNutrientsCard status line', () {
@@ -71,6 +126,70 @@ void main() {
       await pumpTile(tester, const FocusSummary(spec: _protein, amount: null));
       expect(find.text('no data'), findsOneWidget);
       expect(find.text('—'), findsOneWidget);
+    });
+  });
+
+  group('FocusNutrientsCard layout', () {
+    testWidgets('a long label stacks every tile so the bars stay level', (
+      tester,
+    ) async {
+      // "SATURATED FAT" plus its value can't share a third of a phone's
+      // width, while "FAT 31g" can. Deciding per tile left the saturated-fat
+      // bar a line lower than its neighbours'.
+      await _pumpCardOnPhone(
+        tester,
+        const FocusNutrientsCard(
+          summaries: [
+            FocusSummary(spec: _protein, amount: 60),
+            FocusSummary(spec: _saturatedFat, amount: 12),
+            FocusSummary(spec: _fat, amount: 31),
+          ],
+          warnNutrients: {},
+        ),
+      );
+
+      final tops = _barTops(tester);
+      expect(tops, hasLength(3));
+      expect(tops.toSet(), hasLength(1));
+      expect(find.text('SATURATED FAT'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('label and value share a line when every tile fits', (
+      tester,
+    ) async {
+      await _pumpCardOnPhone(
+        tester,
+        const FocusNutrientsCard(
+          summaries: [FocusSummary(spec: _fat, amount: 31)],
+          warnNutrients: {},
+        ),
+      );
+
+      final label = tester.getRect(find.text('FAT'));
+      final value = tester.getRect(find.text('31g'));
+      expect(value.top, label.top);
+      expect(value.left, greaterThan(label.right));
+    });
+
+    testWidgets('at 2x text every bar stays level too (KAN-40)', (
+      tester,
+    ) async {
+      await _pumpCardOnPhone(
+        tester,
+        const FocusNutrientsCard(
+          summaries: [
+            FocusSummary(spec: _protein, amount: 60),
+            FocusSummary(spec: _fat, amount: 31),
+            FocusSummary(spec: _saturatedFat, amount: 12),
+          ],
+          warnNutrients: {},
+        ),
+        textScale: 2.0,
+      );
+
+      expect(_barTops(tester).toSet(), hasLength(1));
+      expect(tester.takeException(), isNull);
     });
   });
 }
