@@ -1,0 +1,47 @@
+name: Update goldens
+# Re-renders the screenshot tests (KAN-129) on Linux, the platform CI compares
+# them on, and uploads the PNGs as the `goldens` artifact. Trigger it by
+# adding the `update-goldens` label to a PR after an intended UI change, then
+# download the artifact into apps/mobile/test/goldens/images/ and commit it.
+# Nothing is pushed back automatically, so the commit goes through normal CI.
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+# Renders only and uploads an artifact; it never pushes.
+permissions:
+  contents: read
+
+jobs:
+  render:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'update-goldens'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      # Default ref: on a PR that is the merge commit with the base branch,
+      # the same code Mobile CI compares, so the references match its render.
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          # Pinned: the golden references (KAN-129) were rendered with
+          # this exact Flutter, and a new release can shift text or
+          # shadows past the tolerance on every PR at once. Bump it on
+          # purpose, in a PR that re-renders the goldens with the
+          # `update-goldens` label.
+          flutter-version: '3.47.6'
+          cache: true
+      - name: Flutter Pub Get
+        run: flutter pub get
+      - name: Render goldens
+        run: flutter test --update-goldens test/goldens
+      # Upload even when a test failed, so a broken render can be inspected.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: goldens
+          path: apps/mobile/test/goldens/images/
+          if-no-files-found: warn

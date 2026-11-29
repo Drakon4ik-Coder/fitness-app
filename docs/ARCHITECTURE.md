@@ -21,7 +21,9 @@ fitness-app/
 ├── .github/workflows/  # backend.yml, mobile.yml, mobile-release.yml, deploy-server.yml,
 │                       # weekly-drift.yml (the only cron: an inactivity auto-disable
 │                       # of a scheduled workflow must never take PR CI down with it),
-│                       # mutation.yml (label/weekly; config in apps/mobile/mutation/ and [tool.mutmut])
+│                       # mutation.yml (label/weekly; config in apps/mobile/mutation/ and [tool.mutmut]),
+│                       # update-goldens.yml (re-renders apps/mobile/test/goldens/ on
+│                       # the `update-goldens` PR label)
 ├── Makefile            # Local CI entry points (make check)
 ├── docker-compose.yml
 ├── docker-compose.prod.yml

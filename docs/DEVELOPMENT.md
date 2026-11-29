@@ -23,6 +23,34 @@ make lint
 make test
 ```
 
+## Screenshot (golden) tests (KAN-129)
+`apps/mobile/test/goldens/` renders the main screens (today, add food, the
+amount and meal sheets, login) at phone size with the real bundled fonts and
+compares them against the PNGs in `test/goldens/images/`. They run as part of
+`flutter test`.
+
+- **Where they're authoritative:** Linux, which is what CI runs. Up to 0.5% of
+  pixels (~6,600 on a phone-size render) may differ, to absorb anti-aliasing
+  noise. That reliably catches layout breaks (overflow, clipped or moved
+  sections), not every small change: a recolored or nudged icon can slip under
+  it, so review the UI diff too. Other platforms render text slightly
+  differently (Windows is ~1.3% off), so local runs there allow 5%, which only
+  catches large breaks.
+- **When one fails in CI:** download the `golden-failures` artifact from the run.
+  It holds the expected, actual and diff images.
+- **After an intended UI change:** add the `update-goldens` label to the PR. The
+  `Update goldens` workflow re-renders them on Linux and uploads a `goldens`
+  artifact; copy its PNGs into `apps/mobile/test/goldens/images/` and commit.
+  On Linux you can also run
+  `cd apps/mobile && flutter test --update-goldens test/goldens`.
+- **Upgrading Flutter:** CI pins `flutter-version` in `mobile.yml` and
+  `update-goldens.yml` to the release the references were rendered with, since
+  a new Flutter can shift text and shadows past the tolerance on every open PR
+  at once. Bump both in one PR and re-render with the `update-goldens` label.
+- **New screen:** add a `testWidgets` with `matchesGoldenFile('images/<name>.png')`
+  to `screens_golden_test.dart`, using fake services and fixed data so the
+  render is deterministic.
+
 ## Coverage (KAN-125)
 ```
 make coverage-backend   # pytest-cov, branch coverage, floor 80%, 60% per file
