@@ -7,9 +7,16 @@ services:
     ports: ["5432:5432"]
     volumes: [db-data:/var/lib/postgresql/data]
 
+  # Reached only over the compose network (REDIS_URL below), so no host
+  # port: publishing 6379 clashed with any Redis already running on the dev
+  # machine and exposed an unauthenticated Redis on it.
   redis:
     image: redis:7
-    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   backend:
     build:
@@ -19,10 +26,17 @@ services:
     environment:
       DJANGO_SETTINGS_MODULE: config.settings.local
       DATABASE_URL: postgres://postgres:postgres@db:5432/fitness
+      REDIS_URL: redis://redis:6379/0
     volumes:
       - ./apps/backend:/app
     ports: ["8080:8080"]
-    depends_on: [db]
+    # Like prod: wait for Redis to start, not to be healthy. The backend
+    # treats an unreachable Redis as cache misses, so it can boot first.
+    depends_on:
+      db:
+        condition: service_started
+      redis:
+        condition: service_started
 
 volumes:
   db-data:
