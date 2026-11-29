@@ -30,10 +30,12 @@ compares them against the PNGs in `test/goldens/images/`. They run as part of
 `flutter test`.
 
 - **Where they're authoritative:** Linux, which is what CI runs. Up to 0.5% of
-  pixels may differ (anti-aliasing noise); a moved, resized or recolored widget
-  changes far more and fails. Other platforms render text slightly differently
-  (Windows is ~1.3% off), so local runs there allow 5%: still enough to catch a
-  broken layout, while CI catches the subtle changes.
+  pixels (~6,600 on a phone-size render) may differ, to absorb anti-aliasing
+  noise. That reliably catches layout breaks (overflow, clipped or moved
+  sections), not every small change: a recolored or nudged icon can slip under
+  it, so review the UI diff too. Other platforms render text slightly
+  differently (Windows is ~1.3% off), so local runs there allow 5%, which only
+  catches large breaks.
 - **When one fails in CI:** download the `golden-failures` artifact from the run.
   It holds the expected, actual and diff images.
 - **After an intended UI change:** add the `update-goldens` label to the PR. The

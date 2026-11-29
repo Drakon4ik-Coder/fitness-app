@@ -11,10 +11,12 @@ import 'package:google_fonts/google_fonts.dart';
 /// Share of pixels allowed to differ before a golden fails (KAN-129).
 ///
 /// The reference images are rendered on Linux, CI's platform, where 0.5%
-/// absorbs anti-aliasing noise while a moved, resized or recolored widget
-/// changes far more pixels and still fails. Other platforms rasterize text
-/// differently (Windows measured ~1.3% off on the same screens), so local runs
-/// there get a looser check that still catches layout breaks; CI stays
+/// absorbs anti-aliasing noise. That is ~6,600 of a 780x1688 render's pixels,
+/// so it reliably catches layout breaks (overflow, clipped or moved sections,
+/// a changed card) but not every small change: a recolored or nudged icon or
+/// chip can fit under it. Other platforms rasterize text differently (Windows
+/// measured ~1.3% off on the same screens), so local runs there allow 5%,
+/// which only catches large breaks (a missing button can pass); CI stays
 /// authoritative.
 final double kGoldenTolerance = Platform.isLinux ? 0.005 : 0.05;
 

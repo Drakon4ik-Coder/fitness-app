@@ -9,6 +9,10 @@ on:
     types: [labeled]
   workflow_dispatch:
 
+# Renders only and uploads an artifact; it never pushes.
+permissions:
+  contents: read
+
 jobs:
   render:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'update-goldens'
@@ -17,9 +21,9 @@ jobs:
       run:
         working-directory: apps/mobile
     steps:
+      # Default ref: on a PR that is the merge commit with the base branch,
+      # the same code Mobile CI compares, so the references match its render.
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
