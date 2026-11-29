@@ -18,23 +18,13 @@ class GoogleAuthService {
   static final Expando<Future<void>> _initializations = Expando();
 
   Future<void> _ensureInitialized() {
-    final started = _initializations[_signIn];
-    if (started != null) return started;
-    final init = _signIn.initialize(
+    // A failed initialization stays cached too: retrying it would be the
+    // second call the plugin forbids. Its failures are configuration errors
+    // (a missing server client id), which a retry can't fix anyway; every
+    // later sign-in reports the same error until the app restarts.
+    return _initializations[_signIn] ??= _signIn.initialize(
       serverClientId: EnvironmentConfig.googleServerClientId,
     );
-    _initializations[_signIn] = init;
-    // A failed initialization isn't cached: the next sign-in attempt retries.
-    // (The error itself still reaches whoever awaits [init].)
-    init.then<void>(
-      (_) {},
-      onError: (Object _) {
-        if (identical(_initializations[_signIn], init)) {
-          _initializations[_signIn] = null;
-        }
-      },
-    );
-    return init;
   }
 
   /// Show the native account picker.

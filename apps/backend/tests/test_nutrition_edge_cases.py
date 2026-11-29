@@ -65,9 +65,13 @@ def test_unknown_stored_timezone_falls_back_to_utc() -> None:
     # validation (or by hand) must not 500 the day view.
     client, user = _client()
     get_user_model().objects.filter(pk=user.pk).update(timezone="Mars/Olympus")
+    # The view reads the clock itself; bracketing the request keeps this
+    # correct when it straddles midnight UTC (KAN-116 was the same trap).
+    before = timezone.now().date()
     response = client.get("/api/v1/nutrition/day")
+    after = timezone.now().date()
     assert response.status_code == 200
-    assert str(response.data["date"]) == timezone.now().date().isoformat()
+    assert str(response.data["date"]) in {before.isoformat(), after.isoformat()}
 
 
 @pytest.mark.django_db

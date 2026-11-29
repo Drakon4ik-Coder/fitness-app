@@ -19,17 +19,31 @@ from pathlib import Path
 def main() -> None:
     if len(sys.argv) != 2:
         sys.exit("usage: coverage_per_file.py <min percent>")
-    floor = float(sys.argv[1])
+    try:
+        floor = float(sys.argv[1])
+    except ValueError:
+        sys.exit(f"min percent must be a number, got {sys.argv[1]!r}")
+    # NaN compares false against everything, so it would pass every file.
     if not 0 <= floor <= 100:
         sys.exit("min percent must be between 0 and 100")
 
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "coverage.json"
-        subprocess.run(
+        result = subprocess.run(
             [sys.executable, "-m", "coverage", "json", "-q", "-o", str(report)],
-            check=True,
+            capture_output=True,
+            text=True,
         )
+        if result.returncode != 0:
+            sys.exit(
+                "Could not read coverage data; run `pytest --cov` first.\n"
+                + result.stderr.strip()
+            )
         files = json.loads(report.read_text())["files"]
+
+    # A gate that measured nothing must fail, not pass by default.
+    if not files:
+        sys.exit("No measured files in the coverage data; the gate checked nothing.")
 
     below = sorted(
         (data["summary"]["percent_covered"], path)

@@ -35,15 +35,6 @@ def _user(email: str = "edge@example.com", **extra: object) -> User:
     )
 
 
-def _client_for(user: User) -> APIClient:
-    client = APIClient()
-    token = client.post(
-        "/api/v1/auth/token", {"email": user.email, "password": PASSWORD}, format="json"
-    )
-    client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.data['access']}")
-    return client
-
-
 # --- manager and model basics -------------------------------------------------
 
 
@@ -147,11 +138,19 @@ def test_register_succeeds_when_the_verification_email_fails(
     ):
         response = APIClient().post(
             "/api/v1/auth/register",
-            {"email": "new@example.com", "password": PASSWORD, "accept_policy": True},
+            {
+                "email": "new@example.com",
+                "password": PASSWORD,
+                "accept_terms": True,
+                "accept_health_data": True,
+            },
             format="json",
         )
     assert response.status_code == 201, response.data
     assert "Failed to send verification email" in caplog.text
+    # The failed email must not lose the consent the signup carried.
+    user = User.objects.get(email="new@example.com")
+    assert PolicyAcceptance.objects.filter(user=user).exists()
 
 
 @pytest.mark.django_db

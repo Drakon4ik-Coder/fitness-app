@@ -517,7 +517,7 @@ void main() {
   });
 
   group('OffRateLimiter', () {
-    test('reports the wait until the oldest call ages out', () {
+    test('reports the wait until the oldest call ages out', () async {
       var now = DateTime.utc(2026, 10, 1, 12);
       final limiter = OffRateLimiter(
         maxCalls: 1,
@@ -525,7 +525,7 @@ void main() {
         now: () => now,
       );
       expect(limiter.timeUntilNextAllowed(), isNull);
-      limiter.run('a', () async => 1);
+      await limiter.run('a', () async => 1);
       now = now.add(const Duration(seconds: 20));
       expect(limiter.timeUntilNextAllowed(), const Duration(seconds: 40));
     });
@@ -566,13 +566,17 @@ void main() {
       expect(signIn.initializeCalls, 1);
     });
 
-    test('a failed initialization is retried by the next attempt', () async {
-      final signIn = _FakeGoogleSignIn(token: 'id-token', initFailures: 1);
-      final service = GoogleAuthService(signIn: signIn);
-      await expectLater(service.signInAndGetToken(), throwsStateError);
-      expect(await service.signInAndGetToken(), 'id-token');
-      expect(signIn.initializeCalls, 2);
-    });
+    test(
+      'a failed initialization is never retried on the same plugin',
+      () async {
+        // Retrying would be the second initialize call the plugin forbids.
+        final signIn = _FakeGoogleSignIn(token: 'id-token', initFailures: 1);
+        final service = GoogleAuthService(signIn: signIn);
+        await expectLater(service.signInAndGetToken(), throwsStateError);
+        await expectLater(service.signInAndGetToken(), throwsStateError);
+        expect(signIn.initializeCalls, 1);
+      },
+    );
 
     test('a cancelled picker is a null, not an error', () async {
       final service = GoogleAuthService(
