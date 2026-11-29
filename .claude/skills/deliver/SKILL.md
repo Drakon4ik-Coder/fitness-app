@@ -1,6 +1,6 @@
 ---
 name: deliver
-description: Deliver groomed KAN tickets as review-ready PRs - Gemini (via the delegate-gemini skill) writes each Subtask in a disposable worktree, this Claude Opus session reviews every diff and makes the calls, then runs make check, a code review and a security review, fixes what they find, and opens a PR into develop whose body carries everything the user needs to review, including every vulnerability found and how it was fixed. Never merges. Use when the user says deliver, build or implement a groomed ticket, work the groomed queue, or invokes /deliver [KAN-<n>]. Step 2 of the idea-to-PR pipeline after /groom.
+description: Deliver groomed KAN tickets as review-ready PRs - Gemini (via the delegate-gemini skill) writes each Subtask in a disposable worktree, this Claude Opus session reviews every diff and makes the calls, then runs make check, a code review and a security review, fixes what they find, and opens a PR into develop whose body carries everything the user needs to review, including every vulnerability found and how it was fixed, then stays with the PR (bot review comments like cubic, merge conflicts, CI) until checks are green, it is mergeable and every review thread is answered and resolved. Never merges. Use when the user says deliver, build or implement a groomed ticket, work the groomed queue, or invokes /deliver [KAN-<n>]. Step 2 of the idea-to-PR pipeline after /groom.
 ---
 
 # Deliver groomed tickets (spec → PR)
@@ -193,16 +193,53 @@ On the feature branch, after all units are committed:
 
 ## Phase 4 — Open the PR (review gate)
 
-1. Push the branch (`git push -u origin <branch>`; never force-push).
-2. Write `<run-dir>/pr-body.md` from `pr-body-template.md` in this skill's
+1. Catch up with develop first: `git fetch origin` and
+   `git merge origin/develop` into the feature branch (merge, never rebase:
+   no force-push). Resolve conflicts by keeping both intents: develop's
+   change and this ticket's. Then re-run the stacks' checks. Other PRs land on
+   develop while a ticket is in flight, so a PR opened without this step
+   is often born `CONFLICTING`.
+2. Push the branch (`git push -u origin <branch>`; never force-push).
+3. Write `<run-dir>/pr-body.md` from `pr-body-template.md` in this skill's
    folder, filled from the ticket and the ledger. Every section must be
    concrete; delete a subsection only if it truly has nothing (say "none").
-3. `"$GH" pr create --base develop --head <branch> --title "<one-liner> (KAN-<n>)" --body-file <run-dir>/pr-body.md`.
-4. Transition the parent and its Subtasks to **In Review**; comment
+4. `"$GH" pr create --base develop --head <branch> --title "<one-liner> (KAN-<n>)" --body-file <run-dir>/pr-body.md`.
+5. Transition the parent and its Subtasks to **In Review**; comment
    `PR: <url>` on the parent.
-5. If the PR shows no Backend/Mobile CI checks, check
+6. If the PR shows no Backend/Mobile CI checks, check
    `"$GH" workflow list --all` for `disabled_inactivity` before anything else.
-6. **Never** merge, push to develop/main, or delete the feature branch.
+7. **Never** merge, push to develop/main, or delete the feature branch.
+
+## Phase 5 — Follow through on the PR (not done until this is)
+
+Opening the PR is not the end. Bot reviewers (cubic, GitGuardian) and CI
+post after the PR exists, and develop keeps moving. A delivered PR has
+**green checks, `mergeable: MERGEABLE`, and zero unresolved review
+threads**. Anything less is reported as not done.
+
+1. Bind the PR to this session (`ccd_pr` `get_status`, then `bind_pr` if
+   it isn't bound) and turn on **Auto-fix** with `ccd_pr` `set_monitor`
+   (`auto_fix: true`, the PR url), so the app wakes this session on CI
+   failures, merge conflicts and review comments. Don't poll CI yourself.
+2. On every wake-up, and once more before the final summary, read the
+   real state:
+   `"$GH" pr view <n> --json mergeable,mergeStateStatus,statusCheckRollup`
+   and the unresolved threads (GraphQL `reviewThreads { isResolved }`
+   plus `"$GH" api repos/<owner>/<repo>/pulls/<n>/comments`). Bot
+   comments count the same as human ones.
+3. **Each review comment** is a finding: triage it into the ledger
+   (`FINDING B<n>`), then either fix it (small fixes yourself, larger ones
+   through Gemini, under the same gate and checks), or decline it with a
+   reason (out of scope → create a KAN follow-up ticket and name it). Then
+   reply in that thread with the commit SHA or the reason, and resolve
+   the thread (`resolveReviewThread`). Never leave a thread silent.
+4. **Conflicts** → merge `origin/develop` into the branch again (as in
+   Phase 4.1), re-run checks, push.
+5. After pushing fixes, update `pr-body.md` (findings table, open items,
+   follow-ups) and `"$GH" pr edit <n> --body-file`. Every claim in the body
+   must still be true.
+6. Phase 3's "at most once more" re-review limit applies to your own
+   reviews, not to external review comments: answer every one of them.
 
 ## Failure handling
 
@@ -215,8 +252,11 @@ and move on to the next ticket.
 
 ## Final summary (always)
 
-Per ticket: key → branch → PR URL → `make check` result → findings
-(found / fixed / open) → which parts Gemini vs Claude wrote. Then skipped or
-blocked tickets with reasons, and "ready for your review". Mention that the
-user can type `/steward` in a session on the branch (or turn on Auto-fix in
-the app) to have CI failures and review comments handled while they review.
+Per ticket: key → branch → PR URL → `make check` result → PR state (checks,
+mergeable, unresolved review threads; these must come from a fresh
+`gh pr view`, never from memory) → findings, including bot review comments
+(found / fixed / declined with ticket / open) → which parts Gemini vs Claude wrote. Then skipped or
+blocked tickets with reasons, and "ready for your review". If a reviewer
+bot's run is still pending when you finish, say so plainly: the PR is
+not yet fully reviewed, and Auto-fix (Phase 5.1) will wake this session
+when the comments land.

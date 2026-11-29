@@ -63,7 +63,9 @@ Mobile deps: `cd apps/mobile && flutter pub get`.
 - **Idea → PR pipeline:** ideas land in Jira KAN as To Do → `/groom KAN-<n>`
   (interactive: scope, questions, Subtasks, label `groomed`, Planned next) →
   `/deliver` (Gemini writes via `delegate-gemini`, Claude Opus reviews and
-  decides, then code + security review, PR into `develop`, In Review). See
+  decides, then code + security review, PR into `develop`, In Review, then
+  follow-through: Auto-fix on, every review comment (bots included) fixed
+  or answered and resolved, conflicts merged away). See
   `.claude/skills/groom` and `.claude/skills/deliver`; run state lives in the
   gitignored `.agent-runs/`.
 - **PR descriptions:** three top-level sections, in order: `## TL;DR`,
