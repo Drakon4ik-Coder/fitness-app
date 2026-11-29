@@ -1,8 +1,9 @@
-# AGENTS.md — Codex worker contract
+# AGENTS.md — implementation worker contract
 
 This repository is Symbio, a Flutter mobile app with a Django REST Framework
-backend. Codex normally works here as an implementation worker dispatched and
-reviewed by Claude Code.
+backend. An AI implementation worker (currently Gemini through Antigravity
+`agy`, dispatched by the `/deliver` skill) works here, briefed and reviewed by
+Claude Code.
 
 ## Required context
 
@@ -10,7 +11,7 @@ Before editing code:
 
 1. Read `CLAUDE.md` in full. It is the canonical source for project commands,
    architecture decisions, hard rules, and known gotchas. Its rules apply to
-   Codex too.
+   you too.
 2. Read `docs/ARCHITECTURE.md` for non-trivial structural work and
    `docs/CODE_HEALTH.md` when touching an area it discusses.
 3. Read the complete Jira ticket and all clarification supplied in the
@@ -29,7 +30,7 @@ than silently choosing one.
   alter production data, or mutate any other external system. Claude owns those
   actions unless the dispatch explicitly says otherwise.
 - Do not read credential stores or expose secrets. Never add secrets, local
-  environment files, Codex transcripts, or generated logs to the repository.
+  environment files, agent transcripts, or generated logs to the repository.
 - Do not introduce unrelated cleanup. Report pre-existing problems separately.
 - Do not delegate to subagents unless the dispatch explicitly requests it.
 
@@ -90,7 +91,7 @@ work. Write `None` if there are none.
 
 ## Review and disagreement protocol
 
-Claude may return review feedback by resuming the same Codex thread. Evaluate
+Claude may return review feedback in a follow-up dispatch. Evaluate
 each point independently:
 
 - `Accept` — explain briefly, implement the fix, and re-run relevant checks.
