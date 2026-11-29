@@ -116,12 +116,15 @@ that must not drift:
    as your user, with your network, `gh`/git credentials and environment, so
    AGENTS.md's "no pushes, no Jira, no external systems" is a request, not a
    control. There is no real sandbox on this machine (no Docker), so the
-   compensating controls are: briefs never carry secrets or external URLs;
-   only repo-local work is delegated (nothing that needs credentials,
-   production or third-party APIs); Verify commands come from an allowlist;
-   and after every run Claude checks that nothing outside the worktree
-   changed and no `agy/*` branch reached the remote. Proper isolation (a
-   container, or a stripped environment with push disabled) is a known gap.
+   compensating controls are: `delegate.sh` starts agy with git pushes
+   rewritten to a dead transport, git credential helpers cleared and `gh`
+   logged out (env-level guards against accidents, which a deliberate process
+   could undo); briefs never carry secrets or external URLs; only repo-local
+   work is delegated (nothing that needs credentials, production or
+   third-party APIs); Verify commands come from an allowlist; and after every
+   run Claude checks that nothing outside the worktree changed and no `agy/*`
+   branch reached the remote. Process-level isolation (a container) is still
+   a known gap.
 3. The worker's handoff is a claim, not proof: Claude reads the full diff and
    re-runs the checks itself before squash-merging.
 4. At most two review/fix rounds per subtask. A disagreement Claude can't
