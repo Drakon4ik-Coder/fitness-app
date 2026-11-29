@@ -81,9 +81,26 @@ bool _startsAWord(String name, String query) {
     at != -1;
     at = name.indexOf(query, at + 1)
   ) {
-    if (at == 0 || !_letterOrDigit.hasMatch(name[at - 1])) return true;
+    if (at == 0 || !_letterOrDigit.hasMatch(_charBefore(name, at))) {
+      return true;
+    }
   }
   return false;
+}
+
+/// The whole character ending just before [index]. Dart strings are UTF-16,
+/// so a character outside the Basic Multilingual Plane (e.g. "𐐀", some CJK)
+/// is two code units, and looking at one half alone would misclassify it.
+String _charBefore(String text, int index) {
+  final last = text.codeUnitAt(index - 1);
+  final isLowSurrogate = last >= 0xDC00 && last <= 0xDFFF;
+  if (isLowSurrogate && index >= 2) {
+    final previous = text.codeUnitAt(index - 2);
+    if (previous >= 0xD800 && previous <= 0xDBFF) {
+      return text.substring(index - 2, index);
+    }
+  }
+  return text[index - 1];
 }
 
 /// Overall rank of one hit: name relevance, a small per-source nudge, and a

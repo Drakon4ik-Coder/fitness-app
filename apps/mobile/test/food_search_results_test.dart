@@ -89,6 +89,9 @@ void main() {
       // A later occurrence can still be the word start.
       expect(nameMatchScore('Hamburger burger', 'burger'), 200 - 16);
       expect(nameMatchScore('Hamburger', 'burger'), 100 - 9);
+      // "𐐀" is one letter stored as two UTF-16 code units: "burger" after
+      // it is still mid-word, a plain substring (8 code units long).
+      expect(nameMatchScore('𐐀burger', 'burger'), 100 - 8);
     });
   });
 
