@@ -40,6 +40,10 @@ compares them against the PNGs in `test/goldens/images/`. They run as part of
   `Update goldens` workflow re-renders them on Linux and uploads a `goldens`
   artifact; copy its PNGs into `apps/mobile/test/goldens/images/` and commit.
   On Linux you can also run `flutter test --update-goldens test/goldens`.
+- **Upgrading Flutter:** CI pins `flutter-version` in `mobile.yml` and
+  `update-goldens.yml` to the release the references were rendered with, since
+  a new Flutter can shift text and shadows past the tolerance on every open PR
+  at once. Bump both in one PR and re-render with the `update-goldens` label.
 - **New screen:** add a `testWidgets` with `matchesGoldenFile('images/<name>.png')`
   to `screens_golden_test.dart`, using fake services and fixed data so the
   render is deterministic.

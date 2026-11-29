@@ -32,6 +32,12 @@ jobs:
         if: github.event_name != 'pull_request' || steps.changes.outputs.mobile == 'true'
         with:
           channel: 'stable'
+          # Pinned: the golden references (KAN-129) were rendered with
+          # this exact Flutter, and a new release can shift text or
+          # shadows past the tolerance on every PR at once. Bump it on
+          # purpose, in a PR that re-renders the goldens with the
+          # `update-goldens` label.
+          flutter-version: '3.47.6'
           cache: true
       - name: Cache pub dependencies
         if: github.event_name != 'pull_request' || steps.changes.outputs.mobile == 'true'

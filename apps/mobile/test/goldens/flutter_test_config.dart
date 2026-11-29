@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fitness_app/ui_system/lumina_health_theme.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 /// Share of pixels allowed to differ before a golden fails (KAN-129).
 ///
@@ -18,7 +20,11 @@ final double kGoldenTolerance = Platform.isLinux ? 0.005 : 0.05;
 
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // This config replaces test/flutter_test_config.dart for goldens, so it
+  // repeats the release setting: bundled fonts only, never a download.
+  GoogleFonts.config.allowRuntimeFetching = false;
   await _loadManifestFonts();
+  await _loadThemeFonts();
   final current = goldenFileComparator;
   if (current is LocalFileComparator) {
     goldenFileComparator = TolerantGoldenFileComparator(
@@ -43,6 +49,19 @@ Future<void> _loadManifestFonts() async {
     }
     await loader.load();
   }
+}
+
+/// Registers every font the theme uses before the first test renders.
+///
+/// google_fonts loads a variant the first time a style asks for it, in the
+/// background, and `pumpAndSettle` doesn't wait for asset I/O. On a slow
+/// runner the first screenshot could then capture the fallback font and fail
+/// at far more than the tolerance. Building the theme here starts every load,
+/// and awaiting them outside any test's fake clock lets them finish. The
+/// timeout turns a load that never finishes into a clear failure, not a hang.
+Future<void> _loadThemeFonts() async {
+  LuminaHealthTheme.dark();
+  await GoogleFonts.pendingFonts().timeout(const Duration(seconds: 30));
 }
 
 /// [LocalFileComparator] that accepts up to [tolerance] differing pixels.
