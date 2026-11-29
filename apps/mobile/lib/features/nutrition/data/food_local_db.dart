@@ -257,7 +257,15 @@ class FoodLocalDb {
       );
     }
     final rawJson = incoming.rawSourceJson.trim();
-    final hasRawJson = rawJson.isNotEmpty && rawJson != '{}';
+    final existingRaw = existing.rawSourceJson.trim();
+    final existingHasRaw = existingRaw.isNotEmpty && existingRaw != '{}';
+    // A meal entry's food carries only a raw excerpt (KAN-122); it must not
+    // replace a full blob already cached for the same food. Over no blob at
+    // all (a row first seen as a search stub) the excerpt is still better.
+    final hasRawJson =
+        rawJson.isNotEmpty &&
+        rawJson != '{}' &&
+        (!existingHasRaw || !isTrimmedRawSource(rawJson));
     return existing.copyWith(
       backendId: incoming.backendId ?? existing.backendId,
       source: incoming.source.isNotEmpty ? incoming.source : existing.source,
