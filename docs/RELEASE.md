@@ -84,7 +84,10 @@ a definitive too-old verdict blocks.
 Retiring the old shape in step 4 above will still trip `contract-compat`
 against the pre-removal tag — at that point the failure is a deliberate
 sign-off rather than a hard stop, and the job goes green again once the
-next release is tagged with the slimmed contract.
+next release is tagged with the slimmed contract. While it is red on
+`develop`, Render's `checksPass` gate also holds back staging deploys of
+that commit and every later one; deploy staging by hand from the Render
+dashboard (Manual Deploy) until the next release tag turns it green.
 
 ## Version bumps (user-facing milestones)
 

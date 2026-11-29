@@ -12,12 +12,16 @@ off-host Postgres backups, uptime monitoring, and surviving a host reboot.
 
 `deploy-server.yml` triggers after a green Backend CI `push` run on `main`
 (or via manual `workflow_dispatch`); green *scheduled* weekly CI runs never
-deploy. It uses `concurrency: { group: prod-deploy, cancel-in-progress:
-false }` so overlapping deploys queue rather than cancel mid-flight — a
-cancelled compose rebuild leaves prod half-applied.
+deploy. The job sits in `concurrency: { group: prod-deploy,
+cancel-in-progress: false }`, so an in-flight deploy is never cancelled —
+a cancelled compose rebuild leaves prod half-applied. GitHub keeps at most
+one deploy waiting behind it: a newer one replaces an older waiting one
+(shown as cancelled in Actions), which is harmless because every deploy
+syncs to the latest `main`.
 
 Each deploy ends with a **Smoke check** step that polls
-`http://localhost:8001/health/?db=1` up to 24 × 5 s (~2 min) and fails the
+`http://localhost:8001/health/?db=1` up to 24 times, 5 s apart (~2 min;
+each request is capped at 10 s, and the job at 30 min) and fails the
 run (red run + GitHub failure email) if it never returns 200. Note that
 GitHub reads `workflow_run` and `schedule` workflows from the default branch
 (`main`), so workflow trigger changes go live after merging to `main`.

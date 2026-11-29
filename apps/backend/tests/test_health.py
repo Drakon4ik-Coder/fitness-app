@@ -65,7 +65,9 @@ def test_health_db_probe_ok() -> None:
 
 
 @pytest.mark.django_db
-def test_health_db_probe_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_health_db_probe_unavailable(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     def _broken_cursor() -> NoReturn:
         raise OperationalError("secret-host")
 
@@ -79,3 +81,7 @@ def test_health_db_probe_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
         "min_supported_build": settings.MIN_SUPPORTED_APP_BUILD,
     }
     assert "secret-host" not in resp.content.decode()
+    # The detail the body withholds must still reach Sentry/Render logs.
+    failures = [r for r in caplog.records if r.name == "config.urls"]
+    assert failures and failures[0].levelname == "ERROR"
+    assert failures[0].exc_info is not None

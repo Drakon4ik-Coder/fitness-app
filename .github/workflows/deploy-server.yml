@@ -7,11 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Queue concurrent deploys instead of cancelling in-flight ones: a cancelled
-# compose rebuild leaves prod half-applied.
-concurrency:
-  group: prod-deploy
-  cancel-in-progress: false
+# The job never uses GITHUB_TOKEN (the host fetches with its own creds), and
+# it runs on the prod box, so the token gets nothing it doesn't need.
+permissions:
+  contents: read
 
 jobs:
   deploy:
@@ -19,6 +18,15 @@ jobs:
     # green scheduled run would otherwise rebuild/restart prod every Monday.
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: self-hosted
+    # Bounds a hung compose build or smoke check; without it a stuck run holds
+    # the prod-deploy group for GitHub's 6 h default.
+    timeout-minutes: 30
+    # Never cancel an in-flight deploy: a cancelled compose rebuild leaves
+    # prod half-applied. Job-level, not workflow-level, so skipped runs (red
+    # or scheduled CI) never join the group and supersede a waiting deploy.
+    concurrency:
+      group: prod-deploy
+      cancel-in-progress: false
 
     steps:
       - name: Sync to latest main
@@ -39,7 +47,7 @@ jobs:
       - name: Smoke check
         run: |
           for i in $(seq 1 24); do
-            if curl -fsS "http://localhost:8001/health/?db=1"; then
+            if curl -fsS --max-time 10 "http://localhost:8001/health/?db=1"; then
               exit 0
             fi
             sleep 5
