@@ -47,8 +47,10 @@ def _clear_fatsecret_token_cache():
     # Neither the OAuth token nor the tier verdict may leak between tests —
     # both deliberately persist across real requests.
     cache.clear()
+    fatsecret._local_token = None
     yield
     cache.clear()
+    fatsecret._local_token = None
 
 
 def _mock_response(status_code: int = 200, json_data=None, text: str = "") -> MagicMock:
@@ -256,6 +258,41 @@ def test_explicit_fatsecret_region_is_forwarded() -> None:
 @CONFIGURED
 def test_fatsecret_token_is_cached_across_requests() -> None:
     client = _auth_client()
+    token_resp = _token_response()
+    api_resp_1 = _mock_response(200, {"foods": {"food": []}})
+    api_resp_2 = _mock_response(200, {"foods": {"food": []}})
+
+    with patch(
+        POST, side_effect=_post_side_effect([token_resp], [api_resp_1, api_resp_2])
+    ) as mock_post:
+        first = client.get("/api/v1/foods/fatsecret/search?q=pizza")
+        second = client.get("/api/v1/foods/fatsecret/search?q=burger")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    token_calls = [
+        c for c in mock_post.call_args_list if c.args[0] == fatsecret.TOKEN_URL
+    ]
+    assert len(token_calls) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@CONFIGURED
+def test_fatsecret_token_survives_a_cache_outage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # During a Redis outage the token read is a miss (ResilientRedisCache).
+    # The worker's own copy must keep searches from minting a new token each.
+    client = _auth_client()
+    real_get = cache.get
+
+    def outage_for_token(key, *args, **kwargs):
+        if key == fatsecret._TOKEN_CACHE_KEY:
+            return None
+        return real_get(key, *args, **kwargs)
+
+    monkeypatch.setattr(cache, "get", outage_for_token)
     token_resp = _token_response()
     api_resp_1 = _mock_response(200, {"foods": {"food": []}})
     api_resp_2 = _mock_response(200, {"foods": {"food": []}})

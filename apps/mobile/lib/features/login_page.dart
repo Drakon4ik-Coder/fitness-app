@@ -16,11 +16,13 @@ class LoginPage extends StatefulWidget {
     required this.authService,
     required this.authStorage,
     required this.onLoggedIn,
+    this.googleAuth,
   });
 
   final AuthService authService;
   final AuthStorage authStorage;
   final VoidCallback onLoggedIn;
+  final GoogleAuthService? googleAuth;
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -30,7 +32,11 @@ class _LoginPageState extends State<LoginPage> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
-  final GoogleAuthService _googleAuth = GoogleAuthService();
+  // Read through the current widget, so a rebuilt LoginPage with another
+  // (or no) injected service is honored; the default is created once.
+  GoogleAuthService? _defaultGoogleAuth;
+  GoogleAuthService get _googleAuth =>
+      widget.googleAuth ?? (_defaultGoogleAuth ??= GoogleAuthService());
 
   bool _isLoading = false;
   bool _isResending = false;

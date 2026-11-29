@@ -111,8 +111,11 @@ class _FakeFoodsApi extends FoodsApiService {
   final List<FoodItem> results;
 
   @override
-  Future<List<FoodItem>> typeahead(String query, {int limit = 10}) async =>
-      results;
+  Future<List<FoodItem>> typeahead(
+    String query, {
+    CancelToken? cancelToken,
+    int limit = 10,
+  }) async => results;
 }
 
 class _FakeOffClient extends OffClient {

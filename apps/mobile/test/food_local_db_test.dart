@@ -170,4 +170,32 @@ void main() {
     expect(merged.gramsPerPiece, 110);
     expect(merged.pieceUnit, 'burger');
   });
+
+  test('merge never lets a meal-entry raw excerpt replace a full blob '
+      '(KAN-122)', () {
+    final existing = _fatsecretFood(
+      rawSourceJson:
+          '{"food": {"food_id": "12345"}, "serving_size": "1 burger"}',
+    );
+    final incoming = _fatsecretFood(
+      rawSourceJson: '{"serving_size": "1 burger", "_trimmed": true}',
+    );
+
+    final merged = db.mergeFood(existing, incoming);
+
+    expect(merged.rawSourceJson, existing.rawSourceJson);
+  });
+
+  test('a meal-entry raw excerpt fills a cached row that has no blob at all '
+      '(KAN-122)', () {
+    // Rows first seen as search stubs carry '{}': the excerpt's serving and
+    // category data beat nothing, and nothing full is being overwritten.
+    final existing = _fatsecretFood(rawSourceJson: '{}');
+    const excerpt = '{"serving_size": "1 burger", "_trimmed": true}';
+    final incoming = _fatsecretFood(rawSourceJson: excerpt);
+
+    final merged = db.mergeFood(existing, incoming);
+
+    expect(merged.rawSourceJson, excerpt);
+  });
 }

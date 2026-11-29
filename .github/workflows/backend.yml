@@ -3,8 +3,12 @@ on:
   pull_request:
   push:
     branches: [main]
-  schedule:
-    - cron: "0 2 * * 1"  # weekly (Mon 02:00 UTC) — catches unpinned tooling/base-image drift
+  # The weekly drift run lives in weekly-drift.yml and calls this workflow.
+  # GitHub auto-disables a workflow that has a schedule trigger after 60 days
+  # without repository activity, and that took PR CI down with it from
+  # 19 Jul to 3 Oct 2026. Keeping the schedule elsewhere means only the
+  # weekly run can be disabled, never PR CI.
+  workflow_call:
   workflow_dispatch:
 
 jobs:
@@ -23,12 +27,23 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 10s
           --health-timeout 5s --health-retries 5
+      # Real Redis for test_cache_backend's shared-counter test (KAN-119).
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 10s
+          --health-timeout 5s --health-retries 5
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/fitness
       DJANGO_SECRET_KEY: ci-secret
       DJANGO_SETTINGS_MODULE: config.settings.base
+      REDIS_TEST_URL: redis://localhost:6379/15
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history so diff-cover can find the PR's merge base (KAN-125).
+          fetch-depth: 0
       - name: Verify required files
         working-directory: ${{ github.workspace }}
         run: |
@@ -85,9 +100,48 @@ jobs:
       - name: Type check (mypy)
         if: github.event_name != 'pull_request' || steps.changes.outputs.backend == 'true'
         run: poetry run mypy .
-      - name: Test
+      # Tests run on SQLite, so Postgres-only migrations (e.g. the KAN-121
+      # pg_trgm indexes) would otherwise never execute before deploy. This
+      # catches SQL/syntax and ordering errors on a fresh Postgres 16. It does
+      # NOT prove deploy-time success: it runs as the superuser (so extension
+      # privileges aren't tested) against an empty catalog (so index-build
+      # behavior on real data isn't either).
+      - name: Migrate (Postgres)
         if: github.event_name != 'pull_request' || steps.changes.outputs.backend == 'true'
-        run: poetry run pytest --ds=config.settings.test --maxfail=1 --disable-warnings -q
+        run: poetry run python manage.py migrate --noinput
+      # Tests on SQLite can't see whether Postgres still uses the typeahead
+      # indexes; a changed lookup would silently bring back full scans.
+      - name: Typeahead index check (Postgres)
+        if: github.event_name != 'pull_request' || steps.changes.outputs.backend == 'true'
+        run: poetry run python scripts/check_typeahead_indexes.py
+      # Coverage gates follow the common industry default (SonarQube's "Sonar
+      # way"): 80% overall and 80% of each PR's changed lines, plus a 60%
+      # per-file minimum (KAN-131). Never lower them to make a PR pass.
+      - name: Test (coverage floor)
+        if: github.event_name != 'pull_request' || steps.changes.outputs.backend == 'true'
+        run: >-
+          poetry run pytest --ds=config.settings.test --maxfail=1
+          --disable-warnings -q --cov --cov-report=xml --cov-report=term
+          --cov-fail-under=80
+      # One weak module can hide behind a high total; this floors each file.
+      - name: Per-file coverage floor
+        if: github.event_name != 'pull_request' || steps.changes.outputs.backend == 'true'
+        run: poetry run python scripts/coverage_per_file.py 60
+      # New/changed lines must be tested even when the total barely moves —
+      # the guard that matters during refactors.
+      - name: Diff coverage (changed lines)
+        if: github.event_name == 'pull_request' && steps.changes.outputs.backend == 'true'
+        working-directory: ${{ github.workspace }}
+        run: >-
+          pipx run diff-cover==10.6.0 apps/backend/coverage.xml
+          --compare-branch=origin/${{ github.base_ref }} --fail-under=80
+      - name: Upload coverage report
+        if: always() && (github.event_name != 'pull_request' || steps.changes.outputs.backend == 'true')
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: apps/backend/coverage.xml
+          if-no-files-found: ignore
 
   # The backend deploys to prod on every green main push while mobile
   # releases are dispatch-only, so prod's API must stay backward-compatible
