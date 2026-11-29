@@ -23,17 +23,29 @@ def mutmut(*args: str) -> str:
 
 
 def main() -> None:
-    mutmut("export-cicd-stats")
-    stats = json.loads((MUTANTS / "mutmut-cicd-stats.json").read_text())
-    # No-test mutants sit in code no selected test reaches; they count against
-    # the score like survivors, since nothing would catch them either.
-    tested = stats["killed"] + stats["survived"] + stats["no_tests"]
-    score = 100 * stats["killed"] / tested if tested else 0.0
+    try:
+        mutmut("export-cicd-stats")
+        stats = json.loads((MUTANTS / "mutmut-cicd-stats.json").read_text())
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        # The report step runs even when `mutmut run` failed (usually the
+        # baseline: the unmutated tests don't pass). Say so instead of
+        # burying the real failure under this script's traceback.
+        print("## Backend mutation score (mutmut)\n")
+        print("No score: `mutmut run` did not finish. See the Run mutmut step.")
+        return
+    # A timeout means the mutant made the tests hang, which a test run
+    # notices, so it counts as caught (Stryker's definition). No-test mutants
+    # sit in code no selected test reaches; they count against the score like
+    # survivors, since nothing would catch them either.
+    detected = stats["killed"] + stats["timeout"]
+    tested = detected + stats["survived"] + stats["no_tests"]
+    score = 100 * detected / tested if tested else 0.0
 
     lines = [
         "## Backend mutation score (mutmut)",
         "",
-        f"**{score:.1f}%** of mutants killed ({stats['killed']}/{tested}).",
+        f"**{score:.1f}%** of mutants detected ({detected}/{tested}: killed"
+        " or timed out).",
         "",
         "| killed | survived | no tests | timeout | suspicious | skipped |",
         "|---|---|---|---|---|---|",

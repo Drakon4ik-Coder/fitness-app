@@ -12,6 +12,17 @@ on:
   workflow_call:
   workflow_dispatch:
 
+# A run takes up to 90 minutes; a newer push to the same PR makes the
+# older run's report stale, so cancel it instead of paying for both. Adding
+# some other label (update-goldens) skips every job; it gets a group of its
+# own so it can't cancel a real run.
+concurrency:
+  group: >-
+    mutation-${{ github.ref }}${{
+    github.event.action == 'labeled' && github.event.label.name != 'mutation'
+    && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
 jobs:
   backend:
     if: >-
@@ -36,6 +47,21 @@ jobs:
           # Not a dev dependency: mutmut needs fork(), so it can't run on the
           # Windows dev machines, only here.
           poetry run pip install mutmut==3.8.0
+      - name: Check test selection
+        # A nutrition test file missing from the mutmut selection never runs
+        # against a mutant, so the tests it adds silently kill nothing.
+        run: |
+          python - <<'EOF'
+          import pathlib, sys, tomllib
+          cfg = tomllib.loads(pathlib.Path("pyproject.toml").read_text())
+          selected = set(cfg["tool"]["mutmut"]["pytest_add_cli_args_test_selection"])
+          missing = sorted(
+              p.as_posix() for p in pathlib.Path("tests").glob("test_nutrition_*.py")
+              if p.as_posix() not in selected
+          )
+          if missing:
+              sys.exit("Add to [tool.mutmut] pytest_add_cli_args_test_selection: " + ", ".join(missing))
+          EOF
       - name: Run mutmut
         run: poetry run mutmut run
       - name: Report
