@@ -284,7 +284,10 @@ class FatSecretSearchView(APIView):
     # Shared "fatsecret" scope with FatSecretFoodView: every proxied call
     # spends the app-wide partner quota, so one account must be capped well
     # below the default user rate (see DEFAULT_THROTTLE_RATES) or it can
-    # starve the shared budget and 429 every other user.
+    # starve the shared budget and 429 every other user. The fixed window can
+    # let one account spend up to twice its rate across a window boundary;
+    # that's accepted: running out of quota is already handled (the partner's
+    # 429 reaches the app as a rate-limit pause), and the 2x is bounded.
     throttle_classes = [AtomicScopedRateThrottle]
     throttle_scope = "fatsecret"
 

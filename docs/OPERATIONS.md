@@ -117,8 +117,17 @@ failure each worker stops calling Redis for 5 seconds, so a hung Redis costs
 one timeout per worker per 5s instead of one per cache call. Cache deletes
 that fail (the meal-times invalidation) are replayed as soon as Redis answers
 again, and each worker keeps its own copy of the FatSecret token for the
-outage. While Redis is down, rate limits aren't enforced and account-deletion
-requests are refused. Restart with
+outage. While Redis is down:
+
+- rate limits aren't enforced, including the in-app account deletion
+  (`DELETE /api/v1/auth/me`), whose re-auth attempt limit fails open like
+  every other throttle;
+- the logged-out web deletion form (`/delete-account`) refuses requests: its
+  own counter fails closed, so it can't be used to send unlimited emails.
+
+The backend also starts without Redis (compose only waits for the Redis
+container to start, not to be healthy), so a deploy during an outage serves
+degraded rather than not at all. Restart with
 `docker compose -f docker-compose.prod.yml restart redis`.
 
 The per-endpoint limits (login, register, password reset, FatSecret, …) use

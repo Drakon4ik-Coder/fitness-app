@@ -12,12 +12,7 @@ from config.cache import ResilientRedisCache
 
 @pytest.fixture
 def unreachable_cache() -> ResilientRedisCache:
-    # Port 1 refuses connections immediately; the short timeouts keep the
-    # test fast even where it doesn't.
-    return ResilientRedisCache(
-        "redis://127.0.0.1:1/0",
-        {"OPTIONS": {"socket_connect_timeout": 0.2, "socket_timeout": 0.2}},
-    )
+    return _unreachable()
 
 
 class _Clock:
@@ -37,16 +32,40 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     return fake
 
 
+def _unreachable() -> ResilientRedisCache:
+    # Port 1 refuses connections immediately; the short timeouts keep the
+    # test fast even where it doesn't.
+    return ResilientRedisCache(
+        "redis://127.0.0.1:1/0",
+        {"OPTIONS": {"socket_connect_timeout": 0.2, "socket_timeout": 0.2}},
+    )
+
+
+@pytest.mark.parametrize(
+    ("operation", "expected"),
+    [
+        ("get", "fallback"),
+        ("set", None),
+        ("add", False),
+        ("delete", False),
+    ],
+)
 def test_unreachable_redis_degrades_to_cache_misses(
-    unreachable_cache: ResilientRedisCache, caplog: pytest.LogCaptureFixture
+    operation: str, expected: object, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # KAN-119: a Redis outage must not 500 every throttled request.
+    # KAN-119: a Redis outage must not 500 every throttled request. A fresh
+    # cache per operation: after one failure the breaker skips Redis, which
+    # would leave the later operations' own failure paths untested.
+    cache = _unreachable()
+    calls = {
+        "get": lambda: cache.get("k", "fallback"),
+        "set": lambda: cache.set("k", 1),
+        "add": lambda: cache.add("k", 1),
+        "delete": lambda: cache.delete("k"),
+    }
     with caplog.at_level(logging.WARNING, logger="config.cache"):
-        assert unreachable_cache.get("k", "fallback") == "fallback"
-        unreachable_cache.set("k", 1)
-        assert unreachable_cache.add("k", 1) is False
-        assert unreachable_cache.delete("k") is False
-    assert "Redis cache get failed" in caplog.text
+        assert calls[operation]() == expected
+    assert f"Redis cache {operation} failed" in caplog.text
 
 
 def test_unreachable_redis_incr_reads_as_missing_key(
