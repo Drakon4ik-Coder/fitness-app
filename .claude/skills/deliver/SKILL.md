@@ -214,30 +214,52 @@ On the feature branch, after all units are committed:
 
 Opening the PR is not the end. Bot reviewers (cubic, GitGuardian) and CI
 post after the PR exists, and develop keeps moving. A delivered PR has
-**green checks, `mergeable: MERGEABLE`, and zero unresolved review
-threads**. Anything less is reported as not done.
+**all checks green, `mergeStateStatus: CLEAN`, and zero unresolved review
+threads**. The one acceptable exception is `BLOCKED` when the only thing
+missing is the user's own approving review; say exactly that in the
+summary. `mergeable: MERGEABLE` alone is not enough, because it only means
+there's no conflict. Anything less is reported as not done.
 
 1. Bind the PR to this session (`ccd_pr` `get_status`, then `bind_pr` if
    it isn't bound) and turn on **Auto-fix** with `ccd_pr` `set_monitor`
    (`auto_fix: true`, the PR url), so the app wakes this session on CI
    failures, merge conflicts and review comments. Don't poll CI yourself.
-2. On every wake-up, and once more before the final summary, read the
-   real state:
-   `"$GH" pr view <n> --json mergeable,mergeStateStatus,statusCheckRollup`
-   and the unresolved threads (GraphQL `reviewThreads { isResolved }`
-   plus `"$GH" api repos/<owner>/<repo>/pulls/<n>/comments`). Bot
-   comments count the same as human ones.
-3. **Each review comment** is a finding: triage it into the ledger
-   (`FINDING B<n>`), then either fix it (small fixes yourself, larger ones
-   through Gemini, under the same gate and checks), or decline it with a
-   reason (out of scope → create a KAN follow-up ticket and name it). Then
-   reply in that thread with the commit SHA or the reason, and resolve
-   the thread (`resolveReviewThread`). Never leave a thread silent.
-4. **Conflicts** → merge `origin/develop` into the branch again (as in
-   Phase 4.1), re-run checks, push.
-5. After pushing fixes, update `pr-body.md` (findings table, open items,
-   follow-ups) and `"$GH" pr edit <n> --body-file`. Every claim in the body
-   must still be true.
+2. **Read the real state** on every wake-up, and once more right before the
+   final summary. Each Bash call starts with
+   `GH="/c/Program Files/GitHub CLI/gh.exe";` (shell variables don't
+   persist and `gh` isn't on PATH):
+   - Checks and merge state:
+     `"$GH" pr view <n> --json mergeable,mergeStateStatus,statusCheckRollup`
+   - Review threads. `gh pr view` has no resolution state, so this query is
+     the only source of truth for threads. Repeat it with
+     `-f after=<endCursor>` until `hasNextPage` is false:
+     ```bash
+     "$GH" api graphql -F n=<n> -f query='query($n:Int!,$after:String){repository(owner:"Drakon4ik-Coder",name:"fitness-app"){pullRequest(number:$n){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved path line comments(first:1){nodes{databaseId author{login} body}}}}}}}'
+     ```
+   Bot comments count the same as human ones.
+3. **Each unresolved thread** is a finding. Log it in the ledger as
+   `FINDING B<n>`, then:
+   - **Fix it**: small fixes yourself, larger ones through Gemini, under
+     the same gate. Run the affected stack's checks, commit, and push.
+     Only after the push, reply with the commit SHA.
+   - **Or decline it** with a reason. Anything out of scope gets a KAN
+     follow-up ticket; name it in the reply.
+
+   Then resolve the thread (GraphQL `resolveReviewThread` with its `id`).
+   Never leave a thread silent, and never resolve a thread whose fix
+   hasn't been pushed. Replies go through
+   `"$GH" api repos/<owner>/<repo>/pulls/<n>/comments/<databaseId>/replies -F body=@<file>`.
+   Write the body to a file, never inline it.
+4. **Conflicts**: merge `origin/develop` into the branch again (as in
+   Phase 4.1). Conflict resolutions are new code, so run the checks and the
+   `code-review` skill at `high` on the merge commit's resolved hunks
+   (`git diff <merge>^1 <merge>`, limited to the conflicted files). If a
+   resolution touches auth, sync or endpoints, also run Phase 3's security
+   checklist on it. Then push.
+5. After **every** triage round, including one where you only declined
+   comments and pushed nothing, update `pr-body.md` (findings table, open
+   items, follow-ups) and run `"$GH" pr edit <n> --body-file`. Every claim in
+   the body must still be true.
 6. Phase 3's "at most once more" re-review limit applies to your own
    reviews, not to external review comments: answer every one of them.
 
@@ -252,9 +274,9 @@ and move on to the next ticket.
 
 ## Final summary (always)
 
-Per ticket: key → branch → PR URL → `make check` result → PR state (checks,
-mergeable, unresolved review threads; these must come from a fresh
-`gh pr view`, never from memory) → findings, including bot review comments
+Per ticket: key → branch → PR URL → `make check` result → PR state (checks and
+`mergeStateStatus` from a fresh `"$GH" pr view`, and the unresolved-thread
+count from the Phase 5.2 GraphQL query; never from memory) → findings, including bot review comments
 (found / fixed / declined with ticket / open) → which parts Gemini vs Claude wrote. Then skipped or
 blocked tickets with reasons, and "ready for your review". If a reviewer
 bot's run is still pending when you finish, say so plainly: the PR is
