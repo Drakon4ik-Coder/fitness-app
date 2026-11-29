@@ -78,6 +78,18 @@ void main() {
     test('is zero for an empty query', () {
       expect(nameMatchScore('Anything', ''), 0);
     });
+
+    test('word starts are found in any script, not just ASCII', () {
+      // "pain éclair" (11 chars): no exact or prefix match, but "éclair"
+      // starts a word: 200 - 11. Dart's ASCII-only \b missed it.
+      expect(nameMatchScore('Pain éclair', 'éclair'), 200 - 11);
+      // "crèmeux": "meux" follows the letter "è", so it's mid-word, a plain
+      // substring: 100 - 7. \b wrongly counted it as a word start.
+      expect(nameMatchScore('Crèmeux', 'meux'), 100 - 7);
+      // A later occurrence can still be the word start.
+      expect(nameMatchScore('Hamburger burger', 'burger'), 200 - 16);
+      expect(nameMatchScore('Hamburger', 'burger'), 100 - 9);
+    });
   });
 
   group('mergeFoodResults', () {

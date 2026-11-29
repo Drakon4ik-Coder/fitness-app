@@ -59,16 +59,31 @@ int nameMatchScore(String name, String queryLower) {
   var score = 0;
   if (nameLower == queryLower) score += 400;
   if (nameLower.startsWith(queryLower)) score += 300;
-  final wordMatch = RegExp(
-    r'\b' + RegExp.escape(queryLower),
-  ).hasMatch(nameLower);
-  if (wordMatch) {
+  if (_startsAWord(nameLower, queryLower)) {
     score += 200;
   } else if (nameLower.contains(queryLower)) {
     score += 100;
   }
   score -= nameLower.length;
   return score;
+}
+
+// Any letter or digit, in any script. Dart's `\b` only counts ASCII as word
+// characters, so it found no word start before "é" in "pain éclair" and a
+// false one after "è" in "crèmeux"; Open Food Facts is full of such names.
+final RegExp _letterOrDigit = RegExp(r'[\p{L}\p{N}]', unicode: true);
+
+/// Whether [query] occurs in [name] at the start of a word: at index 0, or
+/// right after a character that isn't a letter or digit.
+bool _startsAWord(String name, String query) {
+  for (
+    var at = name.indexOf(query);
+    at != -1;
+    at = name.indexOf(query, at + 1)
+  ) {
+    if (at == 0 || !_letterOrDigit.hasMatch(name[at - 1])) return true;
+  }
+  return false;
 }
 
 /// Overall rank of one hit: name relevance, a small per-source nudge, and a
@@ -145,13 +160,19 @@ List<FoodResult> mergeFoodResults({
   addItems(fatsecret, FoodResultOrigin.fatsecret);
 
   final queryLower = trimmed.toLowerCase();
-  results.sort((a, b) {
-    final scoreA = foodResultScore(a, queryLower);
-    final scoreB = foodResultScore(b, queryLower);
-    if (scoreA != scoreB) return scoreB.compareTo(scoreA);
-    final lengthCompare = a.item.name.length.compareTo(b.item.name.length);
+  // Scored once per hit, not once per comparison: the page calls this on
+  // every build, and a sort compares each hit about log2(n) times.
+  final scored = [
+    for (final result in results)
+      (result: result, score: foodResultScore(result, queryLower)),
+  ];
+  scored.sort((a, b) {
+    if (a.score != b.score) return b.score.compareTo(a.score);
+    final nameA = a.result.item.name;
+    final nameB = b.result.item.name;
+    final lengthCompare = nameA.length.compareTo(nameB.length);
     if (lengthCompare != 0) return lengthCompare;
-    return a.item.name.compareTo(b.item.name);
+    return nameA.compareTo(nameB);
   });
-  return results;
+  return [for (final entry in scored) entry.result];
 }
