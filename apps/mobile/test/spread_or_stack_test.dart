@@ -56,4 +56,30 @@ void main() {
     expect(leading.width, lessThanOrEqualTo(30));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('sits side by side without throwing under unbounded width', (
+    tester,
+  ) async {
+    // A bare Row child gets no width limit; forcing full width there threw
+    // "BoxConstraints forces an infinite width".
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              SpreadOrStack(
+                leading: Text('LABEL', style: TextStyle(fontSize: 10)),
+                trailing: Text('99g', style: TextStyle(fontSize: 10)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    final leading = tester.getRect(find.text('LABEL'));
+    final trailing = tester.getRect(find.text('99g'));
+    expect(trailing.top, leading.top);
+  });
 }

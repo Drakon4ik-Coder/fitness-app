@@ -25,19 +25,25 @@ class SpreadOrStack extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Full width: Wrap otherwise shrink-wraps its run under loose
-    // constraints, and spaceBetween would have no free space to distribute.
-    return SizedBox(
-      width: double.infinity,
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: spacing,
-        children: [
-          FittedBox(fit: BoxFit.scaleDown, child: leading),
-          FittedBox(fit: BoxFit.scaleDown, child: trailing),
-        ],
-      ),
+    final wrap = Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: spacing,
+      children: [
+        FittedBox(fit: BoxFit.scaleDown, child: leading),
+        FittedBox(fit: BoxFit.scaleDown, child: trailing),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Wrap shrink-wraps its run under loose constraints, leaving
+        // spaceBetween no free space to push the sides apart, so take the
+        // full width when there is one. Unbounded (a bare Row child, a
+        // horizontal list) there is no edge to push to: forcing infinite
+        // width there would throw, so just sit side by side.
+        if (!constraints.hasBoundedWidth) return wrap;
+        return SizedBox(width: constraints.maxWidth, child: wrap);
+      },
     );
   }
 }

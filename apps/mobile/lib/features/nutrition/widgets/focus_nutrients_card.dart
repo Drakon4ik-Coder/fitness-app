@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../../../ui_components/ui_components.dart';
 import '../../../ui_system/lumina_health_theme.dart';
 import '../../../ui_system/tokens.dart';
 import '../data/nutrient_catalog.dart';
@@ -41,18 +40,6 @@ class FocusNutrientsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final tiles = [
-      for (var i = 0; i < summaries.length; i++)
-        Expanded(
-          child: _FocusTile(
-            summary: summaries[i],
-            accent: LuminaHealthColors
-                .focusAccents[i % LuminaHealthColors.focusAccents.length],
-            warnNutrients: warnNutrients,
-          ),
-        ),
-    ];
-    const gap = SizedBox(width: AppSpacing.md);
     return Container(
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow.withValues(alpha: 0.5),
@@ -69,24 +56,121 @@ class FocusNutrientsCard extends StatelessWidget {
         ],
       ),
       padding: const EdgeInsets.all(AppSpacing.md),
-      child: tiles.length <= 3
-          ? Row(
-              children: [
-                for (var i = 0; i < tiles.length; i++) ...[
-                  if (i > 0) gap,
-                  tiles[i],
-                ],
-              ],
-            )
-          : Column(
-              children: [
-                Row(children: [tiles[0], gap, tiles[1]]),
-                const SizedBox(height: AppSpacing.md),
-                Row(children: [tiles[2], gap, tiles[3]]),
-              ],
-            ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // One layout decision for the whole card: if any tile's label and
+          // value can't share a line, every tile stacks them. Deciding per
+          // tile put one tile's bar a line lower than its neighbours' (a long
+          // label like "SATURATED FAT" at 1.0x, or FAT vs PROTEIN at 2x).
+          final perRow = summaries.length <= 3 ? summaries.length : 2;
+          final tileWidth = perRow == 0
+              ? constraints.maxWidth
+              : (constraints.maxWidth - _tileGap * (perRow - 1)) / perRow;
+          final stacked = summaries.any(
+            (summary) => !_fitsOnOneLine(context, summary, tileWidth),
+          );
+          final lineHeight = _headlineLineHeight(context);
+          final tiles = [
+            for (var i = 0; i < summaries.length; i++)
+              Expanded(
+                child: _FocusTile(
+                  summary: summaries[i],
+                  accent: LuminaHealthColors
+                      .focusAccents[i % LuminaHealthColors.focusAccents.length],
+                  warnNutrients: warnNutrients,
+                  stacked: stacked,
+                  lineHeight: lineHeight,
+                ),
+              ),
+          ];
+          const gap = SizedBox(width: _tileGap);
+          // Top-aligned: a status line that wraps makes one tile taller, and
+          // the default centering would then shift the shorter tiles' bars.
+          Row row(List<Widget> children) => Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: children,
+          );
+          return tiles.length <= 3
+              ? row([
+                  for (var i = 0; i < tiles.length; i++) ...[
+                    if (i > 0) gap,
+                    tiles[i],
+                  ],
+                ])
+              : Column(
+                  children: [
+                    row([tiles[0], gap, tiles[1]]),
+                    const SizedBox(height: AppSpacing.md),
+                    row([tiles[2], gap, tiles[3]]),
+                  ],
+                );
+        },
+      ),
     );
   }
+}
+
+const double _tileGap = AppSpacing.md;
+
+/// Minimum space between a tile's label and value while they share a line.
+const double _labelValueGap = AppSpacing.xs;
+
+/// [text]'s size on one line with the styles and text scale the tile uses.
+Size _measure(BuildContext context, String text, TextStyle? style) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: text,
+      style: DefaultTextStyle.of(context).style.merge(style),
+    ),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: 1,
+  )..layout();
+  final size = painter.size;
+  painter.dispose();
+  return size;
+}
+
+/// Whether [summary]'s label and value fit side by side in [width].
+bool _fitsOnOneLine(BuildContext context, FocusSummary summary, double width) {
+  final theme = Theme.of(context);
+  final needed =
+      _measure(
+        context,
+        summary.spec.label.toUpperCase(),
+        _labelStyle(theme),
+      ).width +
+      _labelValueGap +
+      _measure(context, _valueText(summary), _valueStyle(theme, null)).width;
+  return needed <= width;
+}
+
+/// One headline line's full-size height. A label scaled down to fit its tile
+/// keeps this height, so a long label never lifts its bar above the others.
+double _headlineLineHeight(BuildContext context) {
+  final theme = Theme.of(context);
+  final label = _measure(context, 'Hg', _labelStyle(theme)).height;
+  final value = _measure(context, 'Hg', _valueStyle(theme, null)).height;
+  return label > value ? label : value;
+}
+
+TextStyle? _labelStyle(ThemeData theme) => theme.textTheme.labelSmall?.copyWith(
+  fontWeight: FontWeight.bold,
+  color: theme.colorScheme.onSurfaceVariant,
+  letterSpacing: -0.5,
+);
+
+TextStyle? _valueStyle(ThemeData theme, Color? color) => theme
+    .textTheme
+    .labelSmall
+    ?.copyWith(fontWeight: FontWeight.bold, color: color);
+
+/// The tile's headline figure: "150g", "~320 mg" (a floor total), or "—".
+String _valueText(FocusSummary summary) {
+  final amount = summary.amount;
+  if (amount == null) return '—';
+  final unit = summary.spec.unit == 'g' ? 'g' : ' ${summary.spec.unit}';
+  return '${summary.incomplete ? '~' : ''}${formatNutrientValue(amount)}$unit';
 }
 
 // How a nutrient reads once its goal is exceeded (KAN-38): amber only when the
@@ -123,11 +207,20 @@ class _FocusTile extends StatelessWidget {
     required this.summary,
     required this.accent,
     required this.warnNutrients,
+    required this.stacked,
+    required this.lineHeight,
   });
 
   final FocusSummary summary;
   final Color accent;
   final Set<String> warnNutrients;
+
+  /// Label above value instead of beside it; decided by the card for every
+  /// tile at once so the bars stay level.
+  final bool stacked;
+
+  /// Fixed height of each headline line (see [_headlineLineHeight]).
+  final double lineHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -157,9 +250,7 @@ class _FocusTile extends StatelessWidget {
     final valueColor = noData || incomplete
         ? scheme.onSurfaceVariant
         : treatment?.textColor ?? accent;
-    final valueText = noData
-        ? '—'
-        : '${incomplete ? '~' : ''}${formatNutrientValue(amount)}$unit';
+    final valueText = _valueText(summary);
     final statusText = noData
         ? 'no data'
         : incomplete
@@ -174,22 +265,11 @@ class _FocusTile extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SpreadOrStack(
-          leading: Text(
-            spec.label.toUpperCase(),
-            style: theme.textTheme.labelSmall?.copyWith(
-              fontWeight: FontWeight.bold,
-              color: scheme.onSurfaceVariant,
-              letterSpacing: -0.5,
-            ),
-          ),
-          trailing: Text(
-            valueText,
-            style: theme.textTheme.labelSmall?.copyWith(
-              fontWeight: FontWeight.bold,
-              color: valueColor,
-            ),
-          ),
+        _TileHeadline(
+          label: Text(spec.label.toUpperCase(), style: _labelStyle(theme)),
+          value: Text(valueText, style: _valueStyle(theme, valueColor)),
+          stacked: stacked,
+          lineHeight: lineHeight,
         ),
         const SizedBox(height: AppSpacing.xs),
         LinearProgressIndicator(
@@ -212,6 +292,51 @@ class _FocusTile extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// A tile's label and value: side by side at opposite edges, or stacked.
+/// Either side scales down as a last resort, so a single word wider than the
+/// tile shrinks intact rather than being cut ("PRO…") (KAN-40).
+class _TileHeadline extends StatelessWidget {
+  const _TileHeadline({
+    required this.label,
+    required this.value,
+    required this.stacked,
+    required this.lineHeight,
+  });
+
+  final Widget label;
+  final Widget value;
+  final bool stacked;
+  final double lineHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    // Scaling shrinks height along with width; the fixed line height keeps
+    // a shrunk label from making its tile shorter than its neighbours.
+    Widget fit(Widget child) => SizedBox(
+      height: lineHeight,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: child,
+      ),
+    );
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [fit(label), fit(value)],
+      );
+    }
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Flexible(child: fit(label)),
+        const SizedBox(width: _labelValueGap),
+        fit(value),
       ],
     );
   }
