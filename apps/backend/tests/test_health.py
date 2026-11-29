@@ -1,5 +1,10 @@
+from typing import NoReturn
+
+import pytest
 from django.conf import settings
+from django.db import OperationalError, connection
 from django.test import Client, override_settings
+from pytest_django import DjangoAssertNumQueries
 
 
 def test_health() -> None:
@@ -20,3 +25,57 @@ def test_health_min_supported_build_follows_setting() -> None:
     # request instead of capturing it at import — which is what this asserts.
     resp = Client().get("/health/")
     assert resp.json()["min_supported_build"] == 417
+
+
+@pytest.mark.django_db
+def test_health_shallow_makes_no_queries(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    with django_assert_num_queries(0):
+        resp = Client().get("/health/")
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "ok"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("db_param", ["true", "0"])
+def test_health_non_one_db_param_is_shallow(
+    db_param: str,
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    with django_assert_num_queries(0):
+        resp = Client().get(f"/health/?db={db_param}")
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "status": "ok",
+        "version": settings.APP_VERSION,
+        "min_supported_build": settings.MIN_SUPPORTED_APP_BUILD,
+    }
+
+
+@pytest.mark.django_db
+def test_health_db_probe_ok() -> None:
+    resp = Client().get("/health/?db=1")
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "status": "ok",
+        "version": settings.APP_VERSION,
+        "min_supported_build": settings.MIN_SUPPORTED_APP_BUILD,
+    }
+
+
+@pytest.mark.django_db
+def test_health_db_probe_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _broken_cursor() -> NoReturn:
+        raise OperationalError("secret-host")
+
+    monkeypatch.setattr(connection, "cursor", _broken_cursor)
+
+    resp = Client().get("/health/?db=1")
+    assert resp.status_code == 503
+    assert resp.json() == {
+        "status": "db_unavailable",
+        "version": settings.APP_VERSION,
+        "min_supported_build": settings.MIN_SUPPORTED_APP_BUILD,
+    }
+    assert "secret-host" not in resp.content.decode()

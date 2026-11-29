@@ -1,8 +1,10 @@
+import logging
 import re
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.contrib import admin
+from django.db import DatabaseError, connection
 from django.http import HttpRequest, HttpResponseBase, JsonResponse
 from django.urls import include, path, re_path
 from django.views.static import serve
@@ -16,16 +18,33 @@ from accounts.views import (
 )
 from config.well_known import assetlinks
 
+logger = logging.getLogger(__name__)
+
+
+def _db_ok() -> bool:
+    try:
+        with connection.cursor() as c:
+            c.execute("SELECT 1")
+    except DatabaseError:
+        logger.exception("Health check DB probe failed")
+        return False
+    return True
+
 
 def health(request: HttpRequest) -> JsonResponse:
+    # Shallow by default so a transient DB blip doesn't fail Render health
+    # checks or the mobile forced-update gate. Deep only on request (?db=1),
+    # for staging keep-alive and post-deploy smoke checks.
+    db_ok = _db_ok() if request.GET.get("db") == "1" else True
     return JsonResponse(
         {
-            "status": "ok",
+            "status": "ok" if db_ok else "db_unavailable",
             "version": settings.APP_VERSION,
             # Forced-update gate (KAN-100): installed apps whose versionCode
             # is below this show a blocking update dialog on startup.
             "min_supported_build": settings.MIN_SUPPORTED_APP_BUILD,
-        }
+        },
+        status=200 if db_ok else 503,
     )
 
 
