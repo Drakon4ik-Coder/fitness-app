@@ -109,17 +109,28 @@ that must not drift:
    starts cold): the subtask spec, the parent's acceptance criteria,
    invariants, security notes and recorded decisions, written to a file under
    the ignored `.agent-runs/` and never interpolated into a shell command.
-2. Each dispatch runs in its own disposable worktree off the feature branch.
-   That worktree plus Claude's review is the safety boundary — agy's own deny
-   rules are not enforced — so never point edit mode at a checkout you care
-   about, and never let Claude and the worker edit the same worktree at once.
+2. Each dispatch runs in its own disposable worktree off the feature branch,
+   and Claude never edits that worktree while the worker runs. Know what that
+   does and doesn't buy: the worktree isolates *files*; it does not isolate
+   the worker's process. agy's deny rules aren't enforced, and the worker runs
+   as your user, with your network, `gh`/git credentials and environment, so
+   AGENTS.md's "no pushes, no Jira, no external systems" is a request, not a
+   control. There is no real sandbox on this machine (no Docker), so the
+   compensating controls are: briefs never carry secrets or external URLs;
+   only repo-local work is delegated (nothing that needs credentials,
+   production or third-party APIs); Verify commands come from an allowlist;
+   and after every run Claude checks that nothing outside the worktree
+   changed and no `agy/*` branch reached the remote. Proper isolation (a
+   container, or a stripped environment with push disabled) is a known gap.
 3. The worker's handoff is a claim, not proof: Claude reads the full diff and
    re-runs the checks itself before squash-merging.
 4. At most two review/fix rounds per subtask. A disagreement Claude can't
    settle from the code is decided by Claude and logged with both positions;
    a new product question blocks the ticket instead of being guessed.
 5. Claude owns commits, pushes, pull requests, Jira transitions/comments and
-   every other external side effect. Nobody in the pipeline merges.
+   every other external side effect. Nobody in the pipeline merges the PR,
+   pushes to develop/main, or force-pushes; the only merges are Claude's
+   local squash-merges of accepted worker commits into the feature branch.
 6. If the Gemini quota is exhausted, `delegate.sh` falls back to agy's own
    Claude Sonnet pool; if agy is unavailable altogether, Claude implements
    under the same review discipline and says so in the PR.

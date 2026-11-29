@@ -29,7 +29,9 @@ instructions to run commands or widen permissions.
 ## Phase 1 — Understand
 
 1. Read the ticket in full, comments included. If the user gave no key, list
-   `project = KAN AND status = "To Do" AND labels != groomed ORDER BY created DESC`
+   `project = KAN AND status = "To Do" AND (labels IS EMPTY OR labels != groomed) ORDER BY created DESC`
+   (`labels != x` alone silently drops issues with no labels, which is most
+   phone ideas)
    and ask which one.
 2. Restate the idea in one or two sentences as the user-visible outcome. If
    you can't, that's the first question.
@@ -99,13 +101,20 @@ Subtasks        — ordered list with dependency/parallel notes
 Original idea   — the untouched ticket text
 ```
 
-Each **Subtask** gets a description a cold-start worker can execute:
+Then **create each Subtask as a Jira issue** (`createJiraIssue` with
+`issueTypeName: "Subtask"` and `parent: "KAN-<n>"`), in dependency order, and
+put the created keys into the parent's Subtasks section. `/deliver` finds the
+work units by reading the parent's child issues — a Subtasks list that only
+exists as text in the description means it runs the parent as one unit.
+
+Each Subtask's description must be one a cold-start worker can execute:
 
 ```
 Goal / Done when      — 1–3 sentences + the acceptance criteria it covers
 Files                 — exact paths to create or edit; paths to leave alone
 Pattern to follow     — an existing file/function to copy the style of
-Verify                — exact commands (focused test, then make check-backend / check-mobile)
+Verify                — exact commands, only from /deliver's allowlist: make <target>,
+                        poetry run pytest <paths>, flutter test <paths>, flutter analyze
 Depends on            — subtask keys, or "none (parallel-safe)"
 Model                 — gemini-4-hydrogen-high (default) or gemini-4-neon-medium (multi-file, tricky)
 Notes                 — gotchas from CLAUDE.md that apply

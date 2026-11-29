@@ -42,7 +42,8 @@ sentences.>
    migrations, auth>.
 3. Acceptance criteria → where each is implemented and tested:
    - [ ] AC1 — `file:line`, test `test_name`
-4. Manual QA on a phone: <numbered steps and what you should see>.
+4. Manual QA on a phone (when a phone flow is affected; otherwise write
+   "none — <why>"): <numbered steps and what you should see>.
 
 ### Testing
 
@@ -53,13 +54,16 @@ sentences.>
 ### Review and security findings
 
 Every issue found by Claude's per-subtask review, the `code-review` pass and
-the security review — fixed, rejected or still open.
+the security review. Verdict is one of: **Fixed**, **False positive**
+(with why), **Accepted risk** (with the rationale and who decided), or
+**Open**.
 
 | # | Severity | Source | Where | Issue (what could go wrong) | Verdict | Fix and proof |
 |---|---|---|---|---|---|---|
 | S1 | high | security-review | `file:line` | <e.g. any logged-in user could read another user's entries by id> | Fixed | `<sha>` + test `test_name` |
 | R1 | medium | Claude review | `file:line` | <...> | Fixed | `<sha>` |
 | C1 | low | code-review | `file:line` | <...> | False positive — <why> | — |
+| S2 | low | Claude security pass | `file:line` | <...> | Accepted risk — <rationale; decided by Claude during delivery / user in grooming> | follow-up <ticket or "none"> |
 
 Open items: <none / list with reason>.
 
