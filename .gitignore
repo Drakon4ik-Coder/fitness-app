@@ -4,3 +4,7 @@ apps/backend/.python-version
 apps/backend/media
 .claude/settings.local.json
 .agent-runs/
+
+# Mutation testing output (KAN-130)
+apps/backend/mutants/
+apps/mobile/mutation-test-report/
