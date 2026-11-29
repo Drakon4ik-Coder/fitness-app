@@ -9,8 +9,10 @@ on:
 
 jobs:
   deploy:
-    # event == 'push' matters: Backend CI also runs on a weekly cron, and a
-    # green scheduled run would otherwise rebuild/restart prod every Monday.
+    # event == 'push' matters: Backend CI also runs on pull requests, on
+    # manual dispatch and (called from weekly-drift.yml) every Monday. Only a
+    # push to main may deploy; any other green run on main would otherwise
+    # rebuild and restart prod.
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: self-hosted
 

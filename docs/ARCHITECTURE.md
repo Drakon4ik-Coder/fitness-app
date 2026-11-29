@@ -18,7 +18,9 @@ fitness-app/
 ├── scripts/            # Dev tooling (githooks, ciqual generator, dev-phone)
 ├── ops/
 │   └── db-backup/      # Nightly pg_dump→rclone sidecar for prod (docs/OPERATIONS.md)
-├── .github/workflows/  # backend.yml, mobile.yml, mobile-release.yml, deploy-server.yml
+├── .github/workflows/  # backend.yml, mobile.yml, mobile-release.yml, deploy-server.yml,
+│                       # weekly-drift.yml (the only cron: an inactivity auto-disable
+│                       # of a scheduled workflow must never take PR CI down with it)
 ├── Makefile            # Local CI entry points (make check)
 ├── docker-compose.yml
 ├── docker-compose.prod.yml
