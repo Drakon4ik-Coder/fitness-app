@@ -7,8 +7,8 @@ store with atomic counters and native key expiry.
 """
 
 import logging
-import time
 from collections.abc import Callable
+from time import monotonic
 from typing import Any, TypeVar
 
 from django.core.cache.backends.base import DEFAULT_TIMEOUT
@@ -59,13 +59,13 @@ class ResilientRedisCache(RedisCache):
     def _guarded(
         self, operation: str, call: Callable[[], T], fallback: Callable[[], T]
     ) -> T:
-        if time.monotonic() < self._skip_until:
+        if monotonic() < self._skip_until:
             return fallback()
         try:
             self._replay_pending_deletes()
             return call()
         except _UNAVAILABLE as exc:
-            self._skip_until = time.monotonic() + _BREAKER_SECONDS
+            self._skip_until = monotonic() + _BREAKER_SECONDS
             _warn(operation, exc)
             return fallback()
 

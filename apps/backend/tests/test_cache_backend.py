@@ -28,7 +28,9 @@ class _Clock:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     fake = _Clock()
-    monkeypatch.setattr(cache_module.time, "monotonic", fake)
+    # Only the cache module's clock: the global time.monotonic stays real
+    # for everything else running during the test.
+    monkeypatch.setattr(cache_module, "monotonic", fake)
     return fake
 
 

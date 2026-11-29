@@ -1,3 +1,5 @@
+import os
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -5,6 +7,7 @@ from django.core.cache import cache
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
+from config.cache import ResilientRedisCache
 from config.throttling import AtomicScopedRateThrottle
 
 _VIEW = SimpleNamespace(throttle_scope="test")
@@ -71,3 +74,27 @@ def test_an_unavailable_counter_lets_the_request_through(
 def test_views_without_a_scope_are_not_throttled() -> None:
     view = SimpleNamespace(throttle_scope=None)
     assert all(_throttle(120.0).allow_request(_request(), view) for _ in range(10))
+
+
+@pytest.mark.skipif(
+    not os.environ.get("REDIS_TEST_URL"),
+    reason="needs a real Redis (CI provides one via REDIS_TEST_URL)",
+)
+def test_workers_share_one_count_through_redis() -> None:
+    # The point of the atomic counter: two gunicorn workers are two cache
+    # instances on one Redis, and requests alternating between them must add
+    # up to one count, not two separate ones.
+    url = os.environ["REDIS_TEST_URL"]
+    prefix = f"kan119-throttle-{uuid.uuid4()}"
+    workers = [
+        ResilientRedisCache(url, {"KEY_PREFIX": prefix}),
+        ResilientRedisCache(url, {"KEY_PREFIX": prefix}),
+    ]
+
+    def request_on(worker: ResilientRedisCache) -> bool:
+        throttle = _throttle(120.0)
+        throttle.cache = worker  # type: ignore[assignment]
+        return throttle.allow_request(_request(), _VIEW)
+
+    allowed = [request_on(workers[i % 2]) for i in range(5)]
+    assert allowed == [True, True, True, False, False]
