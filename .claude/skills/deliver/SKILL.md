@@ -234,9 +234,13 @@ there's no conflict. Anything less is reported as not done.
      the only source of truth for threads. Repeat it with
      `-f after=<endCursor>` until `hasNextPage` is false:
      ```bash
-     "$GH" api graphql -F n=<n> -f query='query($n:Int!,$after:String){repository(owner:"Drakon4ik-Coder",name:"fitness-app"){pullRequest(number:$n){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved path line comments(first:1){nodes{databaseId author{login} body}}}}}}}'
+     "$GH" api graphql -F n=<n> -f query='query($n:Int!,$after:String){repository(owner:"Drakon4ik-Coder",name:"fitness-app"){pullRequest(number:$n){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved path line comments(first:100){totalCount nodes{databaseId author{login} body createdAt}}}}}}}'
      ```
-   Bot comments count the same as human ones.
+   Bot comments count the same as human ones. Read each unresolved thread's
+   **whole** conversation, not just its first comment: a reviewer's later
+   reply can add or change what's asked. Reply to the first comment's
+   `databaseId`. If a thread's `totalCount` is over 100, page it with
+   `node(id:<thread id>){... on PullRequestReviewThread{comments(first:100,after:<cursor>){...}}}`.
 3. **Each unresolved thread** is a finding. Log it in the ledger as
    `FINDING B<n>`, then:
    - **Fix it**: small fixes yourself, larger ones through Gemini, under
@@ -245,7 +249,11 @@ there's no conflict. Anything less is reported as not done.
    - **Or decline it** with a reason. Anything out of scope gets a KAN
      follow-up ticket; name it in the reply.
 
-   Then resolve the thread (GraphQL `resolveReviewThread` with its `id`).
+   Then resolve the thread with its `id` from step 2:
+   ```bash
+   GH="/c/Program Files/GitHub CLI/gh.exe"; "$GH" api graphql -f t=<thread id> -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' --jq .data.resolveReviewThread.thread.isResolved
+   ```
+   It must print `true`.
    Never leave a thread silent, and never resolve a thread whose fix
    hasn't been pushed. Replies go through
    `"$GH" api repos/<owner>/<repo>/pulls/<n>/comments/<databaseId>/replies -F body=@<file>`.
