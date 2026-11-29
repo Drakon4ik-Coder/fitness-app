@@ -112,9 +112,19 @@ FatSecret OAuth token. Without it, each gunicorn worker kept its own copy:
 rate limits were effectively ×3 and reset on every deploy.
 
 If Redis goes down, the backend keeps serving (`config.cache.ResilientRedisCache`
-treats it as cache misses and logs `Redis cache … failed` warnings). While it
-is down, rate limits aren't enforced and account-deletion requests are
-refused. Restart with `docker compose -f docker-compose.prod.yml restart redis`.
+treats it as cache misses and logs `Redis cache … failed` warnings). After a
+failure each worker stops calling Redis for 5 seconds, so a hung Redis costs
+one timeout per worker per 5s instead of one per cache call. Cache deletes
+that fail (the meal-times invalidation) are replayed as soon as Redis answers
+again, and each worker keeps its own copy of the FatSecret token for the
+outage. While Redis is down, rate limits aren't enforced and account-deletion
+requests are refused. Restart with
+`docker compose -f docker-compose.prod.yml restart redis`.
+
+The per-endpoint limits (login, register, password reset, FatSecret, …) use
+`config.throttling.AtomicScopedRateThrottle`: one counter per client per
+window, bumped with Redis's atomic increment, so requests landing on
+different workers at the same moment can't overwrite each other's count.
 
 Staging (Render) has no Redis and falls back to the per-process cache. Add a
 Render Key Value instance and set `REDIS_URL` there to match prod.

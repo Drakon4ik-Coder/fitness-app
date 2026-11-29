@@ -19,7 +19,6 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.serializers import BaseSerializer
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.token_blacklist.models import (
     BlacklistedToken,
@@ -54,6 +53,7 @@ from accounts.services import (
     send_password_reset_email,
     send_verification_email,
 )
+from config.throttling import AtomicScopedRateThrottle
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ class GoogleLoginView(APIView):
     permission_classes = [AllowAny]
     # Anonymous + makes an outbound call to Google to verify the token on
     # every request, so rate limit by client IP.
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [AtomicScopedRateThrottle]
     throttle_scope = "google"
 
     @extend_schema(request=GoogleLoginSerializer, responses=TokenPairSerializer)
@@ -148,7 +148,7 @@ class EmailVerifiedTokenObtainPairView(TokenObtainPairView):
     serializer_class = EmailVerifiedTokenObtainPairSerializer
     # Anonymous login — throttle by client IP to blunt credential
     # brute-force / password-spraying.
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [AtomicScopedRateThrottle]
     throttle_scope = "login"
 
 
@@ -157,7 +157,7 @@ class RegisterView(generics.CreateAPIView):
     permission_classes = [AllowAny]
     # Anonymous + sends a verification email per call, so rate limit by client
     # IP to block signup spam / mail-provider cost.
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [AtomicScopedRateThrottle]
     throttle_scope = "register"
 
     def perform_create(self, serializer: BaseSerializer) -> None:
@@ -221,7 +221,7 @@ class ResendVerificationView(APIView):
     # Anonymous + sends an email on every call, so rate limit by client IP to
     # block spam/enumeration and avoidable mail-provider cost (rate configured
     # under REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]).
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [AtomicScopedRateThrottle]
     throttle_scope = "resend_verification"
 
     @extend_schema(request=ResendVerificationSerializer, responses=None)
@@ -248,7 +248,7 @@ class PasswordResetRequestView(APIView):
     permission_classes = [AllowAny]
     # Anonymous + sends an email on every call, so rate limit by client IP to
     # block spam/enumeration and avoidable mail-provider cost.
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [AtomicScopedRateThrottle]
     throttle_scope = "password_reset"
 
     @extend_schema(request=PasswordResetRequestSerializer, responses=None)
@@ -562,7 +562,7 @@ class PasswordChangeView(APIView):
     permission_classes = [IsAuthenticated]
     # Keyed by user id: caps re-auth attempts against a stolen access token
     # brute-forcing the current-password check.
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [AtomicScopedRateThrottle]
     throttle_scope = "password_change"
 
     @extend_schema(request=PasswordChangeSerializer, responses={204: None})
@@ -609,7 +609,7 @@ class MeView(APIView):
 
     def get_throttles(self) -> list:
         if self.request.method == "DELETE":
-            return [ScopedRateThrottle()]
+            return [AtomicScopedRateThrottle()]
         return super().get_throttles()
 
     @extend_schema(responses=UserSerializer)
