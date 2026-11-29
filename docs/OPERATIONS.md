@@ -1,11 +1,63 @@
-# Operations — backups, monitoring, reboot survival
+# Operations — deploys, backups, monitoring, reboot survival
 
 Production runs on a single self-hosted box at `/home/deployer/symbio`,
 deployed by `.github/workflows/deploy-server.yml` (self-hosted runner runs
-`docker compose -f docker-compose.prod.yml up -d --build` on push to `main`).
-Staging is the Render service in `render.yaml`. This doc covers the KAN-46
-hardening: nightly off-host Postgres backups, uptime monitoring, and
-surviving a host reboot.
+`docker compose -f docker-compose.prod.yml up -d --build` after Backend CI
+passes on a push to `main`, i.e. when the release-train PR merges). Staging
+is the Render service (`fitness-backend`) in `render.yaml`. This doc covers
+staging and prod deploy operations plus the KAN-46 hardening: nightly
+off-host Postgres backups, uptime monitoring, and surviving a host reboot.
+
+## Production deploys
+
+`deploy-server.yml` triggers after a green Backend CI `push` run on `main`
+(or via manual `workflow_dispatch`); green *scheduled* weekly CI runs never
+deploy. It uses `concurrency: { group: prod-deploy, cancel-in-progress:
+false }` so overlapping deploys queue rather than cancel mid-flight — a
+cancelled compose rebuild leaves prod half-applied.
+
+Each deploy ends with a **Smoke check** step that polls
+`http://localhost:8001/health/?db=1` up to 24 × 5 s (~2 min) and fails the
+run (red run + GitHub failure email) if it never returns 200. Note that
+GitHub reads `workflow_run` and `schedule` workflows from the default branch
+(`main`), so workflow trigger changes go live after merging to `main`.
+
+## Staging deploys
+
+Staging (`https://fitness-backend-2ux8.onrender.com`) tracks `develop` on
+Render. `.github/workflows/backend.yml` runs on pushes to `develop` (as
+well as `main`), and `render.yaml` configures:
+
+- `autoDeployTrigger: checksPass` — Render waits for GitHub checks on
+  `develop` to pass before deploying.
+- `buildFilter.paths: ["apps/backend/**", "render.yaml"]` — unrelated mobile
+  or docs pushes to `develop` do not trigger a Render rebuild.
+- `healthCheckPath: /health/` — intentionally shallow so a transient
+  Supabase blip does not make Render roll back or restart the service.
+
+### One-time verification (Render dashboard)
+
+Open Render dashboard → `fitness-backend` → **Settings** and confirm:
+
+- **Auto-Deploy** is set to `"After CI Checks Pass"`.
+- **Build Filters** include `apps/backend/**` and `render.yaml`.
+
+If the service is not Blueprint-synced, `render.yaml` does not apply
+automatically and these settings must be configured by hand.
+
+## Staging keep-alive
+
+Supabase free tier pauses after ~7 idle days (an idle pause took staging
+down on 2026-11-29). `.github/workflows/staging-keepalive.yml` runs on
+cron `17 6 */3 * *` (every 3 days) plus `workflow_dispatch` with no secrets:
+it curls `https://fitness-backend-2ux8.onrender.com/health/?db=1` with
+cold-start retries and fails if it never gets HTTP 200. A red keep-alive
+run means staging is down.
+
+To restore a paused database: open **Supabase dashboard → project →
+Restore**, then trigger a manual redeploy on Render so `fitness-backend`
+reconnects cleanly. Like `deploy-server.yml`, `staging-keepalive.yml` runs
+on its `schedule` trigger only once merged to `main`.
 
 ## Database backups
 
@@ -104,10 +156,14 @@ rather than producing dumps.
 
 ## Uptime monitoring
 
-`/health/` (`config/urls.py`) is a shallow liveness endpoint — it proves
-DNS → TLS → reverse proxy → gunicorn, which covers the realistic outage
-modes on a single-box deploy (db-down surfaces as 500s on real endpoints
-and in Sentry).
+`/health/` (`config/urls.py`) is a shallow liveness endpoint by default (it
+never touches the DB) — it proves DNS → TLS → reverse proxy → gunicorn and
+is what Render's health check and the mobile forced-update check call
+(db-down surfaces as 500s on real endpoints and in Sentry). Pass `?db=1`
+(`GET /health/?db=1`) for a deep DB probe that runs `SELECT 1`: it returns
+200 (`status: "ok"`) when the DB is up and 503 (`status: "db_unavailable"`,
+with no error detail in the body) when it is down. The prod post-deploy
+smoke check and `staging-keepalive.yml` use `?db=1`.
 
 Setup (manual, free tier): [UptimeRobot](https://uptimerobot.com) HTTP(s)
 monitor on `https://symbio.drakon4ik.uk/health/`, 5-minute interval,

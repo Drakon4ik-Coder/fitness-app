@@ -12,11 +12,34 @@ exactly two files that must move together:
   OpenAPI `info.version` follow automatically. A bump therefore changes
   `contracts/openapi.yaml` — run `make backend-contract` in the same commit.
 
+## Weekly release train
+
+Production moves on a weekly release train (`develop → main` PR) rather
+than a scheduled deploy. A timed deploy can't keep store apps in sync
+anyway: store review and user update lag mean the backend can never assume
+app and backend move in lockstep, so compatibility (below) is the real
+guard. The train adds a reviewable weekly batch, cut together with the
+mobile release from the same commit.
+Staging (`develop`) deploys automatically once CI passes (see
+`docs/OPERATIONS.md`; staging forced updates for breaking changes are
+tracked separately — see sibling ticket).
+
+Weekly train steps:
+
+1. Open a `develop → main` PR.
+2. Verify Backend CI, Mobile CI, and `contract-compat` are green.
+3. Merge. `deploy-server.yml` deploys prod automatically after Backend CI
+   passes on `main` and ends with a `/health/?db=1` smoke check.
+4. Dispatch **Mobile Release** (`mobile-release.yml`) from `main` on that
+   same commit.
+
+Hotfixes use the same PR flow mid-week.
+
 ## Cutting a release (manual — Actions → Mobile Release)
 
-Releases are dispatch-only: run the **Mobile Release** workflow on `main`
-(it refuses other branches). Verify `main` is green (Backend CI, Mobile CI)
-first — dispatch does not wait for CI. The workflow:
+Mobile releases are dispatch-only: run the **Mobile Release** workflow on
+`main` (it refuses other branches). Verify `main` is green (Backend CI,
+Mobile CI) first — dispatch does not wait for CI. The workflow:
 
 1. builds a signed APK and AAB with `versionCode = GitHub run number`
    (monotonic, required by Play),
@@ -25,42 +48,43 @@ first — dispatch does not wait for CI. The workflow:
    the AAB is uploaded as a workflow artifact for the Play Store.
 
 Tester builds don't go through this — use `mobile-staging.yml` (Firebase App
-Distribution). The backend has no release step at all: `deploy-server.yml`
-deploys `main` to production automatically after every green Backend CI
-push run.
+Distribution).
 
 ## API compatibility
 
-Because the backend deploys continuously but installed apps lag behind the
-last release, the API on `main` must stay backward-compatible with the
-latest `v*` tag: additive changes only — new response fields are fine
-(clients ignore unknown keys), new request fields must be optional, and
-endpoints/fields/enum values a released build uses are never removed or
-repurposed. Backend CI's `contract-compat` job enforces this with `oasdiff
-breaking` against the contract at the latest release tag; a genuinely
-breaking change needs `/api/v2/` or the forced-update deprecation window
-below.
+Because store review and user update lag leave older app builds in the
+wild, prod's API must stay compatible with every app build ≥
+`MIN_SUPPORTED_APP_BUILD`. Additive changes are safe: new response fields
+are fine (clients ignore unknown keys), new request fields must be
+optional, and endpoints/fields/enum values still used by supported builds
+are never removed or repurposed. Backend CI's `contract-compat` job
+enforces this with `oasdiff breaking` against the contract at the latest
+`v*` release tag.
+
+Breaking changes follow **expand → contract** (or use `/api/v2/`):
+
+1. **Expand** — add the new shape alongside the old one and deploy it.
+2. **Ship** — release an app build (`N`) that uses the new shape.
+3. **Raise min build** — set `MIN_SUPPORTED_APP_BUILD=N` on the backend
+   host so older installs hit the forced-update gate.
+4. **Contract** — remove the old shape once builds `< N` are locked out.
 
 ### Forced update / deprecation window
 
-`/health/` also serves `min_supported_build`: the minimum Android
-`versionCode` (the monotonic `+<run>` build number, not the `X.Y.Z` name)
-the backend still supports. It is read from the `MIN_SUPPORTED_APP_BUILD`
-environment variable on the backend host (default 0 = nothing blocked), so
-ops can raise it without a code deploy. On startup the app compares its own
+`/health/` serves `min_supported_build`: the minimum Android `versionCode`
+(the monotonic `+<run>` build number, not the `X.Y.Z` name) the backend
+still supports. It is read from the `MIN_SUPPORTED_APP_BUILD` environment
+variable on the backend host (default 0 = nothing blocked), so ops can
+raise it without a code deploy. On startup the app compares its own
 `versionCode` against it and, when below, shows a non-dismissible update
 dialog linking to the Play listing. The check fails open — an unreachable
 backend or malformed payload starts the app normally (offline-first); only
 a definitive too-old verdict blocks.
 
-This turns the contract-compat block above into a deprecation window
-instead of a permanent freeze: ship a release (build `N`) that no longer
-depends on the old behavior, set `MIN_SUPPORTED_APP_BUILD=N`, and once
-every older install is locked out the old behavior can be retired. That
-removal will still trip `contract-compat` against the pre-removal tag — at
-that point the failure is a deliberate sign-off rather than a hard stop,
-and the job goes green again once the next release is tagged with the
-slimmed contract.
+Retiring the old shape in step 4 above will still trip `contract-compat`
+against the pre-removal tag — at that point the failure is a deliberate
+sign-off rather than a hard stop, and the job goes green again once the
+next release is tagged with the slimmed contract.
 
 ## Version bumps (user-facing milestones)
 

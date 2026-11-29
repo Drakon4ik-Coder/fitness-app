@@ -18,7 +18,7 @@ fitness-app/
 ├── scripts/            # Dev tooling (githooks, ciqual generator, dev-phone)
 ├── ops/
 │   └── db-backup/      # Nightly pg_dump→rclone sidecar for prod (docs/OPERATIONS.md)
-├── .github/workflows/  # backend.yml, mobile.yml, mobile-release.yml, deploy-server.yml
+├── .github/workflows/  # backend.yml, mobile.yml, mobile-staging.yml, mobile-release.yml, deploy-server.yml, staging-keepalive.yml, print-signing-sha.yml
 ├── Makefile            # Local CI entry points (make check)
 ├── docker-compose.yml
 ├── docker-compose.prod.yml
