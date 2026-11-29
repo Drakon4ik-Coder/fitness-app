@@ -559,6 +559,8 @@ class _HeaderSubtitle extends StatelessWidget {
 
     return Wrap(
       spacing: AppSpacing.md,
+      // A gap when the total wraps onto its own line at large text sizes.
+      runSpacing: AppSpacing.xs,
       crossAxisAlignment: WrapCrossAlignment.end,
       children: [
         Text(
