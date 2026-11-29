@@ -10,14 +10,31 @@ class GoogleAuthService {
     : _signIn = signIn ?? GoogleSignIn.instance;
 
   final GoogleSignIn _signIn;
-  bool _initialized = false;
 
-  Future<void> _ensureInitialized() async {
-    if (_initialized) return;
-    await _signIn.initialize(
+  /// One initialization per [GoogleSignIn] instance, shared by every
+  /// service. The plugin documents a second `initialize` call on the same
+  /// instance as undefined behavior, and each `LoginPage` (a new one after
+  /// every logout) builds its own service around the one plugin singleton.
+  static final Expando<Future<void>> _initializations = Expando();
+
+  Future<void> _ensureInitialized() {
+    final started = _initializations[_signIn];
+    if (started != null) return started;
+    final init = _signIn.initialize(
       serverClientId: EnvironmentConfig.googleServerClientId,
     );
-    _initialized = true;
+    _initializations[_signIn] = init;
+    // A failed initialization isn't cached: the next sign-in attempt retries.
+    // (The error itself still reaches whoever awaits [init].)
+    init.then<void>(
+      (_) {},
+      onError: (Object _) {
+        if (identical(_initializations[_signIn], init)) {
+          _initializations[_signIn] = null;
+        }
+      },
+    );
+    return init;
   }
 
   /// Show the native account picker.

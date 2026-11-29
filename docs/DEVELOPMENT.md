@@ -41,6 +41,9 @@ cd apps/backend && poetry run pytest --cov --cov-report=xml && cd ../..
 pipx run diff-cover apps/backend/coverage.xml --compare-branch=origin/develop --fail-under=80
 ```
 
+## Real-SQLite mobile tests (KAN-127)
+`nutrition_local_store_test.dart` and `food_local_db_sqlite_test.dart` run the app's sqflite code against real SQLite through `sqflite_common_ffi` (see `test/real_sqlite.dart`). Its `sqlite3` dependency gets the native library through a Dart build hook: the first `flutter test` after a clean checkout downloads a prebuilt SQLite from the package's GitHub release (checksum-pinned by the package) into `.dart_tool/`, and later runs reuse it. That's a one-time build download like `flutter pub get`; the tests themselves make no network calls. Offline, or behind a proxy that blocks GitHub, point the hook at a local library instead (`hooks: user_defines: sqlite3: source: system` in `pubspec.yaml`, Linux/macOS only: Windows ships no system SQLite).
+
 ## Common Fixes
 - Backend deps: `cd apps/backend && poetry install --no-interaction --no-root --sync`
 - Mobile deps: `cd apps/mobile && flutter pub get`

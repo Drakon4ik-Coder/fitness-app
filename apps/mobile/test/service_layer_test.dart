@@ -551,6 +551,29 @@ void main() {
       expect(signIn.initializeCalls, 1);
     });
 
+    test('a second service (a new login page after logout) never '
+        're-initializes the shared plugin instance', () async {
+      // GoogleSignIn.initialize documents a second call as undefined behavior.
+      final signIn = _FakeGoogleSignIn(token: 'id-token');
+      expect(
+        await GoogleAuthService(signIn: signIn).signInAndGetToken(),
+        'id-token',
+      );
+      expect(
+        await GoogleAuthService(signIn: signIn).signInAndGetToken(),
+        'id-token',
+      );
+      expect(signIn.initializeCalls, 1);
+    });
+
+    test('a failed initialization is retried by the next attempt', () async {
+      final signIn = _FakeGoogleSignIn(token: 'id-token', initFailures: 1);
+      final service = GoogleAuthService(signIn: signIn);
+      await expectLater(service.signInAndGetToken(), throwsStateError);
+      expect(await service.signInAndGetToken(), 'id-token');
+      expect(signIn.initializeCalls, 2);
+    });
+
     test('a cancelled picker is a null, not an error', () async {
       final service = GoogleAuthService(
         signIn: _FakeGoogleSignIn(
@@ -591,11 +614,14 @@ void main() {
 }
 
 class _FakeGoogleSignIn extends Fake implements GoogleSignIn {
-  _FakeGoogleSignIn({this.token, this.error});
+  _FakeGoogleSignIn({this.token, this.error, this.initFailures = 0});
 
   final String? token;
   final GoogleSignInException? error;
   int initializeCalls = 0;
+
+  /// How many initialize calls fail before one succeeds.
+  int initFailures;
 
   @override
   Future<void> initialize({
@@ -605,6 +631,10 @@ class _FakeGoogleSignIn extends Fake implements GoogleSignIn {
     String? hostedDomain,
   }) async {
     initializeCalls++;
+    if (initFailures > 0) {
+      initFailures--;
+      throw StateError('init failed');
+    }
   }
 
   @override
