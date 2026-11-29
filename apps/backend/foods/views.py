@@ -26,6 +26,7 @@ from foods.serializers import (
     FoodItemIngestSerializer,
     FoodItemSerializer,
 )
+from foods.typeahead import typeahead_match
 
 
 def _fatsecret_error_response(exc: Exception) -> Response:
@@ -54,7 +55,11 @@ class FoodTypeaheadView(APIView):
                 name="q",
                 required=False,
                 type=str,
-                description="Search query for name/brands.",
+                description=(
+                    "Search query for name/brands. Three or more characters "
+                    "match anywhere in the name or brand; shorter queries "
+                    "match the start."
+                ),
             ),
             OpenApiParameter(
                 name="limit",
@@ -83,9 +88,9 @@ class FoodTypeaheadView(APIView):
         limit = max(1, min(limit, 50))
 
         items = (
-            FoodItem.objects.filter(
-                Q(name__icontains=query) | Q(brands__icontains=query)
-            )
+            # Substring for 3+ characters, prefix below that (see
+            # foods/typeahead.py): both served by an index.
+            FoodItem.objects.filter(typeahead_match(query))
             # Global items plus the caller's own custom foods; other users'
             # customs stay private and soft-deleted foods stay gone.
             .filter(Q(owner__isnull=True) | Q(owner=request.user))

@@ -94,6 +94,11 @@ jobs:
       - name: Migrate (Postgres)
         if: github.event_name != 'pull_request' || steps.changes.outputs.backend == 'true'
         run: poetry run python manage.py migrate --noinput
+      # Tests on SQLite can't see whether Postgres still uses the typeahead
+      # indexes; a changed lookup would silently bring back full scans.
+      - name: Typeahead index check (Postgres)
+        if: github.event_name != 'pull_request' || steps.changes.outputs.backend == 'true'
+        run: poetry run python scripts/check_typeahead_indexes.py
       - name: Test
         if: github.event_name != 'pull_request' || steps.changes.outputs.backend == 'true'
         run: poetry run pytest --ds=config.settings.test --maxfail=1 --disable-warnings -q

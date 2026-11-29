@@ -642,7 +642,8 @@ paths:
         name: q
         schema:
           type: string
-        description: Search query for name/brands.
+        description: Search query for name/brands. Three or more characters match
+          anywhere in the name or brand; shorter queries match the start.
       tags:
       - v1
       security:
