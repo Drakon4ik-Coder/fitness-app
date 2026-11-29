@@ -20,9 +20,9 @@ anyway: store review and user update lag mean the backend can never assume
 app and backend move in lockstep, so compatibility (below) is the real
 guard. The train adds a reviewable weekly batch, cut together with the
 mobile release from the same commit.
-Staging (`develop`) deploys automatically once CI passes (see
-`docs/OPERATIONS.md`; staging forced updates for breaking changes are
-tracked separately — see sibling ticket).
+Staging (`develop`) deploys automatically once CI passes and the commit
+touches `apps/backend/**` or `render.yaml` (see `docs/OPERATIONS.md`;
+staging forced updates for breaking changes are tracked in KAN-142).
 
 Weekly train steps:
 
@@ -58,8 +58,12 @@ wild, prod's API must stay compatible with every app build ≥
 are fine (clients ignore unknown keys), new request fields must be
 optional, and endpoints/fields/enum values still used by supported builds
 are never removed or repurposed. Backend CI's `contract-compat` job
-enforces this with `oasdiff breaking` against the contract at the latest
-`v*` release tag.
+checks this with `oasdiff breaking`, but only against the contract at the
+latest `v*` release tag, not every release still at or above
+`MIN_SUPPORTED_APP_BUILD`. A change that is compatible with the latest
+release can still break an older supported build, so before removing
+anything, confirm no supported build still uses it (raising the min build
+first, as below, is how you get there).
 
 Breaking changes follow **expand → contract** (or use `/api/v2/`):
 
@@ -82,12 +86,17 @@ backend or malformed payload starts the app normally (offline-first); only
 a definitive too-old verdict blocks.
 
 Retiring the old shape in step 4 above will still trip `contract-compat`
-against the pre-removal tag — at that point the failure is a deliberate
-sign-off rather than a hard stop, and the job goes green again once the
-next release is tagged with the slimmed contract. While it is red on
-`develop`, Render's `checksPass` gate also holds back staging deploys of
-that commit and every later one; deploy staging by hand from the Render
-dashboard (Manual Deploy) until the next release tag turns it green.
+against the pre-removal tag, and that red job is a real gate, not just a
+warning, until the next release is tagged with the slimmed contract:
+
+- **Staging:** Render's `checksPass` holds back that commit and every later
+  one on `develop`. Deploy staging by hand from the Render dashboard
+  (Manual Deploy).
+- **Production:** Backend CI on `main` is red, so `deploy-server.yml` does
+  not deploy automatically. After checking that `contract-compat` is the
+  *only* failing job and that step 3 has locked out every build using the
+  removed shape, run **Deploy to Production** by hand (Actions →
+  `workflow_dispatch`). That manual run is the explicit sign-off.
 
 ## Version bumps (user-facing milestones)
 

@@ -2,7 +2,7 @@ from typing import NoReturn
 
 import pytest
 from django.conf import settings
-from django.db import OperationalError, connection
+from django.db import Error, InterfaceError, OperationalError, connection
 from django.test import Client, override_settings
 from pytest_django import DjangoAssertNumQueries
 
@@ -65,11 +65,14 @@ def test_health_db_probe_ok() -> None:
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("exc_type", [OperationalError, InterfaceError])
 def test_health_db_probe_unavailable(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    exc_type: type[Error],
 ) -> None:
     def _broken_cursor() -> NoReturn:
-        raise OperationalError("secret-host")
+        raise exc_type("secret-host")
 
     monkeypatch.setattr(connection, "cursor", _broken_cursor)
 

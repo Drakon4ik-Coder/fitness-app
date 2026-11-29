@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.contrib import admin
-from django.db import DatabaseError, connection
+from django.db import DatabaseError, InterfaceError, connection
 from django.http import HttpRequest, HttpResponseBase, JsonResponse
 from django.urls import include, path, re_path
 from django.views.static import serve
@@ -25,7 +25,9 @@ def _db_ok() -> bool:
     try:
         with connection.cursor() as c:
             c.execute("SELECT 1")
-    except DatabaseError:
+    # InterfaceError is a sibling of DatabaseError, not a subclass (e.g. a
+    # closed or unusable connection), and must also yield 503, not 500.
+    except (DatabaseError, InterfaceError):
         logger.exception("Health check DB probe failed")
         return False
     return True

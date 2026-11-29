@@ -16,13 +16,18 @@ deploy. The job sits in `concurrency: { group: prod-deploy,
 cancel-in-progress: false }`, so an in-flight deploy is never cancelled —
 a cancelled compose rebuild leaves prod half-applied. GitHub keeps at most
 one deploy waiting behind it: a newer one replaces an older waiting one
-(shown as cancelled in Actions), which is harmless because every deploy
-syncs to the latest `main`.
+(shown as cancelled in Actions). Every deploy syncs to the tip of `main`,
+not to the commit whose CI passed, so a deploy can ship a newer `main`
+commit whose Backend CI is still running or red. On a weekly release train
+that window is small, but it is real; pinning the checkout to
+`workflow_run.head_sha` is tracked in KAN-147.
 
 Each deploy ends with a **Smoke check** step that polls
-`http://localhost:8001/health/?db=1` up to 24 times, 5 s apart (~2 min;
-each request is capped at 10 s, and the job at 30 min) and fails the
-run (red run + GitHub failure email) if it never returns 200. Note that
+`http://localhost:8001/health/?db=1` up to 24 times, waiting 5 s after
+each failed attempt, and fails the run (red run + GitHub failure email) if
+it never returns 200. A failing check takes ~2 min when requests fail fast
+(connection refused, 503) and up to ~6 min when every request hits its
+10 s cap; the whole job is capped at 30 min. Note that
 GitHub reads `workflow_run` and `schedule` workflows from the default branch
 (`main`), so workflow trigger changes go live after merging to `main`.
 
@@ -56,12 +61,23 @@ down on 2026-11-29). `.github/workflows/staging-keepalive.yml` runs on
 cron `17 6 */3 * *` (every 3 days) plus `workflow_dispatch` with no secrets:
 it curls `https://fitness-backend-2ux8.onrender.com/health/?db=1` with
 cold-start retries and fails if it never gets HTTP 200. A red keep-alive
-run means staging is down.
+run means the deep probe failed, not necessarily that the database is
+paused: check the Render service (deploy state, logs), then Supabase, then
+whether the GitHub runner could reach Render at all, before restoring or
+redeploying.
 
 To restore a paused database: open **Supabase dashboard → project →
 Restore**, then trigger a manual redeploy on Render so `fitness-backend`
-reconnects cleanly. Like `deploy-server.yml`, `staging-keepalive.yml` runs
-on its `schedule` trigger only once merged to `main`.
+reconnects cleanly.
+
+GitHub only runs a workflow's `schedule`, and only lists it for manual
+`workflow_dispatch`, once the file is on the default branch (`main`), so
+until the release train carries `staging-keepalive.yml` to `main` there is
+no keep-alive: ping staging by hand with
+`curl -fsS https://fitness-backend-2ux8.onrender.com/health/?db=1` if it
+has been idle for a few days. GitHub also disables scheduled workflows after
+60 days without repository activity; if staging pauses again, check
+`gh workflow list --all` for `disabled_inactivity` and re-enable it.
 
 ## Database backups
 
