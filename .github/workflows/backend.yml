@@ -2,7 +2,7 @@ name: Backend CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, develop]
   # The weekly drift run lives in weekly-drift.yml and calls this workflow.
   # GitHub auto-disables a workflow that has a schedule trigger after 60 days
   # without repository activity, and that took PR CI down with it from
