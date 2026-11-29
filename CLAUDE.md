@@ -142,8 +142,11 @@ that must not drift:
    a new product question blocks the ticket instead of being guessed.
 5. Claude owns commits, pushes, pull requests, Jira transitions/comments and
    every other external side effect. Nobody in the pipeline merges the PR,
-   pushes to develop/main, or force-pushes; the only merges are Claude's
-   local squash-merges of accepted worker commits into the feature branch.
+   pushes to develop/main, or force-pushes. Only two kinds of merge are
+   allowed, both into the feature branch: Claude's local squash-merges of
+   accepted worker commits, and catch-up merges of `origin/develop`, so the PR
+   never goes stale or conflicts. Catch-up merges are never rebases, because
+   the branch is already pushed.
 6. If the Gemini quota is exhausted, `delegate.sh` falls back to agy's own
    Claude Sonnet pool; if agy is unavailable altogether, Claude implements
    under the same review discipline and says so in the PR.
