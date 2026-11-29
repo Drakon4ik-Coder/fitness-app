@@ -39,7 +39,8 @@ compares them against the PNGs in `test/goldens/images/`. They run as part of
 - **After an intended UI change:** add the `update-goldens` label to the PR. The
   `Update goldens` workflow re-renders them on Linux and uploads a `goldens`
   artifact; copy its PNGs into `apps/mobile/test/goldens/images/` and commit.
-  On Linux you can also run `flutter test --update-goldens test/goldens`.
+  On Linux you can also run
+  `cd apps/mobile && flutter test --update-goldens test/goldens`.
 - **Upgrading Flutter:** CI pins `flutter-version` in `mobile.yml` and
   `update-goldens.yml` to the release the references were rendered with, since
   a new Flutter can shift text and shadows past the tolerance on every open PR
