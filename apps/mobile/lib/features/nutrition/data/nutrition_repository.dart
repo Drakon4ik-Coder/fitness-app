@@ -142,22 +142,27 @@ class NutritionRepository {
       updatedAt: nowUtc,
       pending: true,
     );
-    await _store.upsertEntry(stored);
-    await _store.enqueueOp(
-      kind: OutboxOp.create,
-      entryUuid: uuid,
-      payload: {
-        'food_item_id': backendId,
-        'meal_type': mealType,
-        'quantity_g': quantityG,
-        'consumed_at': consumedAt.toUtc().toIso8601String(),
-        // The create's LWW mutation time (KAN-28). Without it the server
-        // stamps the replay's arrival time, which out-ranks — and silently
-        // kills — any edit queued behind this create while offline.
-        'client_updated_at': nowUtc.toIso8601String(),
-      },
-      queuedAt: nowUtc,
-    );
+    // Row and queued op commit together (as in every local write below): a
+    // pending row with no op would show the change but never sync it, and
+    // nothing would ever clear its pending flag.
+    await _store.inTransaction((txn) async {
+      await txn.upsertEntry(stored);
+      await txn.enqueueOp(
+        kind: OutboxOp.create,
+        entryUuid: uuid,
+        payload: {
+          'food_item_id': backendId,
+          'meal_type': mealType,
+          'quantity_g': quantityG,
+          'consumed_at': consumedAt.toUtc().toIso8601String(),
+          // The create's LWW mutation time (KAN-28). Without it the server
+          // stamps the replay's arrival time, which out-ranks — and silently
+          // kills — any edit queued behind this create while offline.
+          'client_updated_at': nowUtc.toIso8601String(),
+        },
+        queuedAt: nowUtc,
+      );
+    });
     await _tryPushOutbox();
     return _toNutritionEntry(await _store.readEntry(uuid) ?? stored);
   }
@@ -180,24 +185,28 @@ class NutritionRepository {
       );
     }
     final nowUtc = _now();
-    final current = await _store.readEntry(uuid) ?? _toStoredEntry(entry);
-    final updated = current.copyWith(
-      quantityG: quantityG,
-      mealType: mealType,
-      kcal: quantityG == null ? null : _kcalFor(current.food, quantityG),
-      updatedAt: nowUtc,
-      pending: true,
-    );
-    await _store.upsertEntry(updated);
-    await _store.enqueueOp(
-      kind: OutboxOp.update,
-      entryUuid: uuid,
-      payload: {
-        if (quantityG != null) 'quantity_g': quantityG,
-        if (mealType != null) 'meal_type': mealType,
-      },
-      queuedAt: nowUtc,
-    );
+    // The read joins the transaction too, so a delta merge can't land
+    // between reading the row and writing the edit over it.
+    await _store.inTransaction((txn) async {
+      final current = await txn.readEntry(uuid) ?? _toStoredEntry(entry);
+      final updated = current.copyWith(
+        quantityG: quantityG,
+        mealType: mealType,
+        kcal: quantityG == null ? null : _kcalFor(current.food, quantityG),
+        updatedAt: nowUtc,
+        pending: true,
+      );
+      await txn.upsertEntry(updated);
+      await txn.enqueueOp(
+        kind: OutboxOp.update,
+        entryUuid: uuid,
+        payload: {
+          if (quantityG != null) 'quantity_g': quantityG,
+          if (mealType != null) 'meal_type': mealType,
+        },
+        queuedAt: nowUtc,
+      );
+    });
     await _tryPushOutbox();
     final after = await _store.readEntry(uuid);
     return after == null ? null : _toNutritionEntry(after);
@@ -212,25 +221,31 @@ class NutritionRepository {
       return true;
     }
     final nowUtc = _now();
-    final current = await _store.readEntry(uuid) ?? _toStoredEntry(entry);
-    final neverSynced =
-        current.serverId == null && await _store.hasOpsFor(uuid);
-    if (neverSynced) {
-      // The create is still queued — cancel the whole life of the entry.
-      await _store.removeOpsFor(uuid);
-      await _store.purgeEntry(uuid);
-      return true;
+    final purged = await _store.inTransaction((txn) async {
+      final current = await txn.readEntry(uuid) ?? _toStoredEntry(entry);
+      final neverSynced = current.serverId == null && await txn.hasOpsFor(uuid);
+      if (neverSynced) {
+        // The create is still queued — cancel the whole life of the entry.
+        // Together, or a crash between the two strands a pending row with
+        // no op behind it.
+        await txn.removeOpsFor(uuid);
+        await txn.purgeEntry(uuid);
+        return true;
+      }
+      await txn.upsertEntry(
+        current.copyWith(deleted: true, updatedAt: nowUtc, pending: true),
+      );
+      await txn.enqueueOp(
+        kind: OutboxOp.delete,
+        entryUuid: uuid,
+        payload: const {},
+        queuedAt: nowUtc,
+      );
+      return false;
+    });
+    if (!purged) {
+      await _tryPushOutbox();
     }
-    await _store.upsertEntry(
-      current.copyWith(deleted: true, updatedAt: nowUtc, pending: true),
-    );
-    await _store.enqueueOp(
-      kind: OutboxOp.delete,
-      entryUuid: uuid,
-      payload: const {},
-      queuedAt: nowUtc,
-    );
-    await _tryPushOutbox();
     return true;
   }
 
@@ -255,21 +270,23 @@ class NutritionRepository {
       );
     }
     final nowUtc = _now();
-    await _store.upsertEntry(
-      _toStoredEntry(entry).copyWith(updatedAt: nowUtc, pending: true),
-    );
-    await _store.enqueueOp(
-      kind: OutboxOp.create,
-      entryUuid: uuid,
-      payload: {
-        'food_item_id': backendId,
-        'meal_type': entry.mealType,
-        'quantity_g': entry.quantityG,
-        'consumed_at': entry.consumedAt.toUtc().toIso8601String(),
-        'client_updated_at': nowUtc.toIso8601String(),
-      },
-      queuedAt: nowUtc,
-    );
+    await _store.inTransaction((txn) async {
+      await txn.upsertEntry(
+        _toStoredEntry(entry).copyWith(updatedAt: nowUtc, pending: true),
+      );
+      await txn.enqueueOp(
+        kind: OutboxOp.create,
+        entryUuid: uuid,
+        payload: {
+          'food_item_id': backendId,
+          'meal_type': entry.mealType,
+          'quantity_g': entry.quantityG,
+          'consumed_at': entry.consumedAt.toUtc().toIso8601String(),
+          'client_updated_at': nowUtc.toIso8601String(),
+        },
+        queuedAt: nowUtc,
+      );
+    });
     await _tryPushOutbox();
     final after = await _store.readEntry(uuid);
     return after == null ? null : _toNutritionEntry(after);
@@ -306,8 +323,10 @@ class NutritionRepository {
         }
         // Server verdict: replaying again can't succeed. Drop the op and let
         // delta sync converge this entry back to the server state.
-        await _store.removeOp(op.id);
-        await _markPendingFromOutbox(op.entryUuid);
+        await _store.inTransaction((txn) async {
+          await txn.removeOp(op.id);
+          await _markPendingFromOutbox(txn, op.entryUuid);
+        });
       }
     }
   }
@@ -340,16 +359,21 @@ class NutritionRepository {
             op.payload['client_updated_at'] as String? ?? '',
           ),
         );
-        await _store.removeOp(op.id);
-        final local = await _store.readEntry(op.entryUuid);
-        if (local != null) {
-          await _store.upsertEntry(
-            local.copyWith(
-              serverId: created.id,
-              pending: await _store.hasOpsFor(op.entryUuid),
-            ),
-          );
-        }
+        // The network call is done; the acknowledgement is local-only and
+        // commits whole. Dropping the op without recording the server id
+        // would leave the row pending with nothing queued to clear it.
+        await _store.inTransaction((txn) async {
+          await txn.removeOp(op.id);
+          final local = await txn.readEntry(op.entryUuid);
+          if (local != null) {
+            await txn.upsertEntry(
+              local.copyWith(
+                serverId: created.id,
+                pending: await txn.hasOpsFor(op.entryUuid),
+              ),
+            );
+          }
+        });
       case OutboxOp.update:
         final winner = await _api.updateEntry(
           entryUuid: op.entryUuid,
@@ -357,44 +381,51 @@ class NutritionRepository {
           mealType: op.payload['meal_type'] as String?,
           clientUpdatedAt: op.queuedAt,
         );
-        await _store.removeOp(op.id);
-        // The response is the winning state (ours, or a newer one from
-        // another device) — adopt it unless yet-newer local ops are queued.
-        if (!await _store.hasOpsFor(op.entryUuid)) {
-          final local = await _store.readEntry(op.entryUuid);
-          if (local != null && !local.deleted) {
-            await _store.upsertEntry(
-              _storedFromServer(winner, deleted: false, pending: false),
-            );
+        await _store.inTransaction((txn) async {
+          await txn.removeOp(op.id);
+          // The response is the winning state (ours, or a newer one from
+          // another device) — adopt it unless yet-newer local ops are queued.
+          if (!await txn.hasOpsFor(op.entryUuid)) {
+            final local = await txn.readEntry(op.entryUuid);
+            if (local != null && !local.deleted) {
+              await txn.upsertEntry(
+                _storedFromServer(winner, deleted: false, pending: false),
+              );
+            }
           }
-        }
+        });
       case OutboxOp.delete:
         await _api.deleteEntry(
           entryUuid: op.entryUuid,
           clientUpdatedAt: op.queuedAt,
         );
-        await _store.removeOp(op.id);
-        // Acknowledged: the server carries the tombstone for other devices
-        // now (or dropped the delete LWW-wise, in which case the next delta
-        // pull resurrects the row here). But an undo re-create queued behind
-        // this delete (KAN-39) has already brought the local row back to
-        // life — purging would drop the restore, so leave the row to the
-        // queued create when one exists.
-        if (!await _store.hasOpsFor(op.entryUuid)) {
-          await _store.purgeEntry(op.entryUuid);
-        }
+        await _store.inTransaction((txn) async {
+          await txn.removeOp(op.id);
+          // Acknowledged: the server carries the tombstone for other devices
+          // now (or dropped the delete LWW-wise, in which case the next delta
+          // pull resurrects the row here). But an undo re-create queued
+          // behind this delete (KAN-39) has already brought the local row
+          // back to life — purging would drop the restore, so leave the row
+          // to the queued create when one exists.
+          if (!await txn.hasOpsFor(op.entryUuid)) {
+            await txn.purgeEntry(op.entryUuid);
+          }
+        });
     }
   }
 
   /// Recomputes the pending flag after the outbox changed shape for [uuid].
-  Future<void> _markPendingFromOutbox(String uuid) async {
-    final local = await _store.readEntry(uuid);
+  Future<void> _markPendingFromOutbox(
+    NutritionLocalStore store,
+    String uuid,
+  ) async {
+    final local = await store.readEntry(uuid);
     if (local == null) {
       return;
     }
-    final stillPending = await _store.hasOpsFor(uuid);
+    final stillPending = await store.hasOpsFor(uuid);
     if (local.pending != stillPending) {
-      await _store.upsertEntry(local.copyWith(pending: stillPending));
+      await store.upsertEntry(local.copyWith(pending: stillPending));
     }
   }
 

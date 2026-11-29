@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:fitness_app/features/nutrition/data/api_exceptions.dart';
 import 'package:fitness_app/features/nutrition/data/nutrition_api_service.dart';
@@ -548,6 +550,75 @@ void main() {
       await repo.refreshDay(today);
       expect(store.entries.keys, containsAll(['p1', 'p2']));
       expect(store.cursor, 'cursor-1');
+    });
+
+    test('a create whose queued op fails leaves no row behind', () async {
+      // Row and op commit together: a pending row with no op would show the
+      // entry yet never sync it, and nothing would ever clear its flag.
+      api.offline = true;
+      store.failEnqueue = true;
+
+      await expectLater(
+        repo.createEntry(
+          food: makeTestFood(backendId: 7),
+          mealType: 'lunch',
+          quantityG: 200,
+          consumedAt: DateTime(today.year, today.month, today.day, 13),
+        ),
+        throwsStateError,
+      );
+
+      expect(store.entries, isEmpty);
+      expect(store.outbox, isEmpty);
+    });
+
+    test('an edit whose queued op fails leaves the row as it was', () async {
+      await seedToday();
+      api.offline = true;
+      store.entries['e'] = makeStoredEntry(uuid: 'e', serverId: 9);
+      final entry = (await repo.readCachedDay(today))!.meals['breakfast']!;
+      store.failEnqueue = true;
+
+      await expectLater(
+        repo.updateEntry(entry.single, quantityG: 80),
+        throwsStateError,
+      );
+
+      expect(store.entries['e']!.quantityG, 100);
+      expect(store.entries['e']!.pending, isFalse);
+      expect(store.outbox, isEmpty);
+    });
+
+    test('a delete whose queued op fails keeps the entry alive', () async {
+      await seedToday();
+      api.offline = true;
+      store.entries['d'] = makeStoredEntry(uuid: 'd', serverId: 4);
+      final entry = (await repo.readCachedDay(today))!.meals['breakfast']!;
+      store.failEnqueue = true;
+
+      await expectLater(repo.deleteEntry(entry.single), throwsStateError);
+
+      expect(store.entries['d']!.deleted, isFalse);
+      expect(store.entries['d']!.pending, isFalse);
+    });
+
+    test('the in-memory fake makes outside calls wait for an open '
+        'transaction, so its rollback never erases them', () async {
+      final gate = Completer<void>();
+      final txn = store.inTransaction((inner) async {
+        await inner.writeSyncCursor('inside');
+        await gate.future;
+        throw StateError('roll back');
+      });
+      // Issued while the transaction is open: like sqflite, it must wait.
+      final outside = store.writeSyncCursor('outside');
+      await Future<void>.delayed(Duration.zero);
+      expect(store.cursor, 'inside');
+
+      gate.complete();
+      await expectLater(txn, throwsStateError);
+      await outside;
+      expect(store.cursor, 'outside');
     });
 
     test('the in-memory fake fails where the real store would deadlock '

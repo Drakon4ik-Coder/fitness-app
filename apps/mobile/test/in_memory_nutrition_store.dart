@@ -8,11 +8,12 @@ import 'package:fitness_app/features/nutrition/data/nutrition_local_store.dart';
 /// closely enough for repository and widget tests: entry rows keyed by uuid,
 /// FIFO outbox, day payloads keyed by date string.
 ///
-/// Transactions mirror the real store's failure modes too (KAN-120): writes
-/// roll back when the action throws, and touching this outer store from
-/// inside a transaction's own call chain throws a [StateError] — the real
-/// store deadlocks there — while unrelated concurrent calls still go through
-/// (the real store just makes them wait).
+/// Transactions mirror the real store's behavior too (KAN-120): writes roll
+/// back when the action throws; touching this outer store from inside a
+/// transaction's own call chain throws a [StateError] (the real store
+/// deadlocks there); and unrelated concurrent calls wait until the open
+/// transaction finishes, as sqflite makes them. Without that wait a rollback
+/// would also erase writes made outside the transaction meanwhile.
 class InMemoryNutritionStore implements NutritionLocalStore {
   InMemoryNutritionStore({Map<String, Map<String, dynamic>>? seedPayloads})
     : dayPayloads = {...?seedPayloads};
@@ -28,9 +29,17 @@ class InMemoryNutritionStore implements NutritionLocalStore {
   /// Uuids whose [upsertEntry] throws — lets tests fail a merge mid-page.
   final Set<String> failUpsertFor = {};
 
+  /// Makes [enqueueOp] throw — lets tests fail a write's queued op (the
+  /// entry's uuid is minted inside the repository, so a per-uuid hook can't
+  /// target a create).
+  bool failEnqueue = false;
+
   /// Zone marker for "running inside one of this store's transactions".
   final Object _txnZoneKey = Object();
   bool _viaTxnView = false;
+
+  /// Completes when the open transaction (if any) commits or rolls back.
+  Completer<void>? _openTxn;
 
   void _guard(String method) {
     if (!_viaTxnView && identical(Zone.current[_txnZoneKey], this)) {
@@ -41,9 +50,25 @@ class InMemoryNutritionStore implements NutritionLocalStore {
     }
   }
 
-  /// Runs [call] as the transaction-bound view. The fake's methods do all
-  /// their work synchronously before their first await, so the flag only
-  /// needs to hold for the synchronous part of the call.
+  /// Entry check for every store call: the deadlock guard, then whether a
+  /// call from outside must first wait for the open transaction to end.
+  /// Synchronous on purpose: when no wait is needed the call does its work
+  /// without yielding, so a transaction started right after it can't
+  /// overtake it (and later roll it back). That synchronous start is also
+  /// all the flag set by [_asTxnView] has to cover.
+  bool _mustWait(String method) {
+    _guard(method);
+    return !_viaTxnView && _openTxn != null;
+  }
+
+  Future<void> _waitForTxn() async {
+    while (_openTxn != null) {
+      await _openTxn!.future;
+    }
+  }
+
+  /// Runs [call] as the transaction-bound view. The flag only needs to hold
+  /// for the synchronous start of the call, where [_mustWait] reads it.
   Future<T> _asTxnView<T>(Future<T> Function() call) {
     _viaTxnView = true;
     try {
@@ -57,7 +82,11 @@ class InMemoryNutritionStore implements NutritionLocalStore {
   Future<T> inTransaction<T>(
     Future<T> Function(NutritionLocalStore txnStore) action,
   ) async {
-    _guard('inTransaction');
+    while (_mustWait('inTransaction')) {
+      await _waitForTxn();
+    }
+    final open = Completer<void>();
+    _openTxn = open;
     final payloadsBefore = Map.of(dayPayloads);
     final entriesBefore = Map.of(entries);
     final outboxBefore = List.of(outbox);
@@ -85,12 +114,17 @@ class InMemoryNutritionStore implements NutritionLocalStore {
         ..clear()
         ..addAll(payloadWritesBefore);
       rethrow;
+    } finally {
+      _openTxn = null;
+      open.complete();
     }
   }
 
   @override
   Future<Map<String, dynamic>?> readDayPayload(String dateKey) async {
-    _guard('readDayPayload');
+    while (_mustWait('readDayPayload')) {
+      await _waitForTxn();
+    }
     return dayPayloads[dateKey];
   }
 
@@ -99,20 +133,26 @@ class InMemoryNutritionStore implements NutritionLocalStore {
     String dateKey,
     Map<String, dynamic> payload,
   ) async {
-    _guard('writeDayPayload');
+    while (_mustWait('writeDayPayload')) {
+      await _waitForTxn();
+    }
     dayPayloads[dateKey] = payload;
     payloadWrites.add(dateKey);
   }
 
   @override
   Future<bool> isDaySeeded(String dateKey) async {
-    _guard('isDaySeeded');
+    while (_mustWait('isDaySeeded')) {
+      await _waitForTxn();
+    }
     return dayPayloads.containsKey(dateKey);
   }
 
   @override
   Future<void> upsertEntry(StoredEntry entry) async {
-    _guard('upsertEntry');
+    while (_mustWait('upsertEntry')) {
+      await _waitForTxn();
+    }
     if (failUpsertFor.contains(entry.uuid)) {
       throw StateError('injected upsert failure for ${entry.uuid}');
     }
@@ -121,7 +161,9 @@ class InMemoryNutritionStore implements NutritionLocalStore {
 
   @override
   Future<StoredEntry?> readEntry(String uuid) async {
-    _guard('readEntry');
+    while (_mustWait('readEntry')) {
+      await _waitForTxn();
+    }
     return entries[uuid];
   }
 
@@ -130,7 +172,9 @@ class InMemoryNutritionStore implements NutritionLocalStore {
     DateTime startUtc,
     DateTime endUtc,
   ) async {
-    _guard('readEntriesInRange');
+    while (_mustWait('readEntriesInRange')) {
+      await _waitForTxn();
+    }
     final hits = entries.values
         .where(
           (entry) =>
@@ -145,7 +189,9 @@ class InMemoryNutritionStore implements NutritionLocalStore {
 
   @override
   Future<void> purgeEntry(String uuid) async {
-    _guard('purgeEntry');
+    while (_mustWait('purgeEntry')) {
+      await _waitForTxn();
+    }
     entries.remove(uuid);
   }
 
@@ -156,7 +202,12 @@ class InMemoryNutritionStore implements NutritionLocalStore {
     required Map<String, dynamic> payload,
     required DateTime queuedAt,
   }) async {
-    _guard('enqueueOp');
+    while (_mustWait('enqueueOp')) {
+      await _waitForTxn();
+    }
+    if (failEnqueue) {
+      throw StateError('injected enqueue failure for $entryUuid');
+    }
     outbox.add(
       OutboxOp(
         id: _nextOpId++,
@@ -170,49 +221,65 @@ class InMemoryNutritionStore implements NutritionLocalStore {
 
   @override
   Future<List<OutboxOp>> readOutbox() async {
-    _guard('readOutbox');
+    while (_mustWait('readOutbox')) {
+      await _waitForTxn();
+    }
     return List.of(outbox);
   }
 
   @override
   Future<void> removeOp(int id) async {
-    _guard('removeOp');
+    while (_mustWait('removeOp')) {
+      await _waitForTxn();
+    }
     outbox.removeWhere((op) => op.id == id);
   }
 
   @override
   Future<bool> hasOpsFor(String entryUuid) async {
-    _guard('hasOpsFor');
+    while (_mustWait('hasOpsFor')) {
+      await _waitForTxn();
+    }
     return outbox.any((op) => op.entryUuid == entryUuid);
   }
 
   @override
   Future<int> countPendingEntries() async {
-    _guard('countPendingEntries');
+    while (_mustWait('countPendingEntries')) {
+      await _waitForTxn();
+    }
     return outbox.map((op) => op.entryUuid).toSet().length;
   }
 
   @override
   Future<void> removeOpsFor(String entryUuid) async {
-    _guard('removeOpsFor');
+    while (_mustWait('removeOpsFor')) {
+      await _waitForTxn();
+    }
     outbox.removeWhere((op) => op.entryUuid == entryUuid);
   }
 
   @override
   Future<String?> readSyncCursor() async {
-    _guard('readSyncCursor');
+    while (_mustWait('readSyncCursor')) {
+      await _waitForTxn();
+    }
     return cursor;
   }
 
   @override
   Future<void> writeSyncCursor(String value) async {
-    _guard('writeSyncCursor');
+    while (_mustWait('writeSyncCursor')) {
+      await _waitForTxn();
+    }
     cursor = value;
   }
 
   @override
   Future<void> clear() async {
-    _guard('clear');
+    while (_mustWait('clear')) {
+      await _waitForTxn();
+    }
     dayPayloads.clear();
     entries.clear();
     outbox.clear();
