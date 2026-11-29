@@ -59,7 +59,13 @@ Mobile deps: `cd apps/mobile && flutter pub get`.
 ## Working style
 
 - **Commits:** one-line messages, on feature branches (`features/...`). Do
-  not open PRs unless asked.
+  not open PRs unless asked (invoking `/deliver` counts as asking).
+- **Idea → PR pipeline:** ideas land in Jira KAN as To Do → `/groom KAN-<n>`
+  (interactive: scope, questions, Subtasks, label `groomed`, Planned next) →
+  `/deliver` (Gemini writes via `delegate-gemini`, Claude Opus reviews and
+  decides, then code + security review, PR into `develop`, In Review). See
+  `.claude/skills/groom` and `.claude/skills/deliver`; run state lives in the
+  gitignored `.agent-runs/`.
 - **Docs stay true:** a PR that changes structure, endpoints, or conventions
   updates `docs/ARCHITECTURE.md` (and this file if a rule changes) in the
   same PR.
@@ -92,37 +98,44 @@ Mobile deps: `cd apps/mobile && flutter pub get`.
 - OFF never provides per-piece nutrition and its search omits serving data —
   that's why piece parsing + lazy enrich exist.
 
-## Codex worker orchestration
+## Worker orchestration (`/deliver`)
 
-Claude is the orchestrator and final reviewer; Codex is an implementation
-worker. For Jira work delegated to Codex:
+Claude (Opus) is the orchestrator, reviewer and decision maker; Gemini,
+through the `delegate-gemini` skill's `agy` edit mode, is the implementation
+worker. The full procedure is `.claude/skills/deliver/SKILL.md`; the rules
+that must not drift:
 
-1. Read and clarify the ticket before dispatch. Send Codex a self-contained
-   brief containing the key, summary, full description, acceptance criteria,
-   the user's clarification verbatim, relevant code pointers, exclusions, and
-   the assigned worktree path.
-2. Create a dedicated branch and worktree from the intended base before
-   starting Codex. Never let Claude and Codex edit the same worktree
-   concurrently, and never reuse a Codex thread for a different ticket.
-3. Run Codex non-interactively with `gpt-5.6-sol`, high reasoning,
-   `workspace-write`, and approval policy `never`. This permits autonomous
-   repository edits but fails closed outside the sandbox. Do not use
-   `danger-full-access` on the host.
-4. Keep Codex JSONL events and stderr under the ignored `.codex-runs/`
-   directory. Read only its final handoff and selected evidence into Claude's
-   context; do not ingest the full event stream or raw test logs.
-5. Save the `thread.started` ID. Review the actual diff and test evidence
-   yourself. Send actionable feedback through `codex exec resume <thread-id>`
-   so Codex can defend or revise its work with the original context.
-6. Allow at most two Codex review/fix rounds. If disagreement remains, present
-   both positions and the decisive test or user decision needed; do not loop.
-7. Claude owns commits, pushes, pull requests, Jira transitions/comments,
-   merges, deployments, and other external side effects. Codex does none of
-   these unless the user's dispatch explicitly changes that boundary.
-8. If Codex is unavailable (usage limits, outage), the `ticket-solver` agent
-   substitutes as the implementation worker under the same brief and review
-   discipline — see the fallback section in the work-queue skill.
+1. Only groomed tickets get dispatched. The brief is self-contained (agy
+   starts cold): the subtask spec, the parent's acceptance criteria,
+   invariants, security notes and recorded decisions, written to a file under
+   the ignored `.agent-runs/` and never interpolated into a shell command.
+2. Each dispatch runs in its own disposable worktree off the feature branch,
+   and Claude never edits that worktree while the worker runs. Know what that
+   does and doesn't buy: the worktree isolates *files*; it does not isolate
+   the worker's process. agy's deny rules aren't enforced, and the worker runs
+   as your user, with your network, `gh`/git credentials and environment, so
+   AGENTS.md's "no pushes, no Jira, no external systems" is a request, not a
+   control. There is no real sandbox on this machine (no Docker), so the
+   compensating controls are: `delegate.sh` starts agy with git pushes
+   rewritten to a dead transport, git credential helpers cleared and `gh`
+   logged out (env-level guards against accidents, which a deliberate process
+   could undo); briefs never carry secrets or external URLs; only repo-local
+   work is delegated (nothing that needs credentials, production or
+   third-party APIs); Verify commands come from an allowlist; and after every
+   run Claude checks that nothing outside the worktree changed and no `agy/*`
+   branch reached the remote. Process-level isolation (a container) is still
+   a known gap.
+3. The worker's handoff is a claim, not proof: Claude reads the full diff and
+   re-runs the checks itself before squash-merging.
+4. At most two review/fix rounds per subtask. A disagreement Claude can't
+   settle from the code is decided by Claude and logged with both positions;
+   a new product question blocks the ticket instead of being guessed.
+5. Claude owns commits, pushes, pull requests, Jira transitions/comments and
+   every other external side effect. Nobody in the pipeline merges the PR,
+   pushes to develop/main, or force-pushes; the only merges are Claude's
+   local squash-merges of accepted worker commits into the feature branch.
+6. If the Gemini quota is exhausted, `delegate.sh` falls back to agy's own
+   Claude Sonnet pool; if agy is unavailable altogether, Claude implements
+   under the same review discipline and says so in the PR.
 
-Codex's required behavior and handoff format live in `AGENTS.md`. The
-`.claude/skills/work-queue/SKILL.md` workflow contains the concrete CLI
-dispatch and resume commands for queued Jira tickets.
+The worker's required behavior and handoff format live in `AGENTS.md`.
