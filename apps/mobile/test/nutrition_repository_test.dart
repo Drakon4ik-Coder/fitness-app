@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:fitness_app/features/nutrition/data/api_exceptions.dart';
 import 'package:fitness_app/features/nutrition/data/nutrition_api_service.dart';
@@ -17,6 +19,10 @@ class _FakeNutritionApi implements NutritionApiService {
   );
 
   bool offline = false;
+
+  /// Fails updates as network errors while reads still work, so a queued
+  /// edit stays in the outbox through a refresh's delta pull.
+  bool updatesUnreachable = false;
   int _nextServerId = 100;
 
   /// Server-side entries by uuid; value null means tombstone.
@@ -30,6 +36,9 @@ class _FakeNutritionApi implements NutritionApiService {
   int deleteCalls = 0;
   int syncCalls = 0;
   int dayFetches = 0;
+
+  /// The `since` of every sync page request; null is a cursor bootstrap.
+  final List<String?> syncSinces = [];
 
   /// Scripted delta pages, consumed one per [fetchSyncPage] with a `since`.
   final List<SyncPage> deltaPages = [];
@@ -97,6 +106,9 @@ class _FakeNutritionApi implements NutritionApiService {
     DateTime? clientUpdatedAt,
   }) async {
     _checkOnline('update');
+    if (updatesUnreachable) {
+      throw ApiException('unreachable: update', isNetworkError: true);
+    }
     updateCalls++;
     final existing = serverEntries[entryUuid];
     if (existing == null) {
@@ -138,6 +150,7 @@ class _FakeNutritionApi implements NutritionApiService {
   Future<SyncPage> fetchSyncPage({String? since, int? limit}) async {
     _checkOnline('sync');
     syncCalls++;
+    syncSinces.add(since);
     if (since == null) {
       return const SyncPage(
         entries: [],
@@ -520,6 +533,161 @@ void main() {
       expect(store.cursor, 'cursor-2');
     });
 
+    test('a page that fails mid-merge commits nothing, keeps the cursor, and '
+        'lands in full on the next pull (KAN-120)', () async {
+      await seedToday();
+      store.failUpsertFor.add('p2');
+      SyncPage page() => SyncPage(
+        entries: [
+          SyncEntry(entry: _serverEntry(uuid: 'p1'), deleted: false),
+          SyncEntry(entry: _serverEntry(uuid: 'p2'), deleted: false),
+        ],
+        nextCursor: 'cursor-1',
+        hasMore: false,
+      );
+      api.deltaPages.add(page());
+
+      await expectLater(repo.refreshDay(today), throwsStateError);
+
+      // The cursor must never move past a change that didn't land locally,
+      // and the page's earlier merges roll back with it.
+      expect(store.cursor, 'cursor-0');
+      expect(store.entries.containsKey('p1'), isFalse);
+
+      // The pinned cursor is what makes this recoverable: the server re-sends
+      // the same page from cursor-0, and this time it lands whole.
+      store.failUpsertFor.clear();
+      api.deltaPages.add(page());
+      await repo.refreshDay(today);
+      expect(store.entries.keys, containsAll(['p1', 'p2']));
+      expect(store.cursor, 'cursor-1');
+    });
+
+    test('a create whose queued op fails leaves no row behind', () async {
+      // Row and op commit together: a pending row with no op would show the
+      // entry yet never sync it, and nothing would ever clear its flag.
+      api.offline = true;
+      store.failEnqueue = true;
+
+      await expectLater(
+        repo.createEntry(
+          food: makeTestFood(backendId: 7),
+          mealType: 'lunch',
+          quantityG: 200,
+          consumedAt: DateTime(today.year, today.month, today.day, 13),
+        ),
+        throwsStateError,
+      );
+
+      expect(store.entries, isEmpty);
+      expect(store.outbox, isEmpty);
+    });
+
+    test('an edit whose queued op fails leaves the row as it was', () async {
+      await seedToday();
+      api.offline = true;
+      store.entries['e'] = makeStoredEntry(uuid: 'e', serverId: 9);
+      final entry = (await repo.readCachedDay(today))!.meals['breakfast']!;
+      store.failEnqueue = true;
+
+      await expectLater(
+        repo.updateEntry(entry.single, quantityG: 80),
+        throwsStateError,
+      );
+
+      expect(store.entries['e']!.quantityG, 100);
+      expect(store.entries['e']!.pending, isFalse);
+      expect(store.outbox, isEmpty);
+    });
+
+    test('a delete whose queued op fails keeps the entry alive', () async {
+      await seedToday();
+      api.offline = true;
+      store.entries['d'] = makeStoredEntry(uuid: 'd', serverId: 4);
+      final entry = (await repo.readCachedDay(today))!.meals['breakfast']!;
+      store.failEnqueue = true;
+
+      await expectLater(repo.deleteEntry(entry.single), throwsStateError);
+
+      expect(store.entries['d']!.deleted, isFalse);
+      expect(store.entries['d']!.pending, isFalse);
+    });
+
+    test('the in-memory fake makes outside calls wait for an open '
+        'transaction, so its rollback never erases them', () async {
+      final gate = Completer<void>();
+      final txn = store.inTransaction((inner) async {
+        await inner.writeSyncCursor('inside');
+        await gate.future;
+        throw StateError('roll back');
+      });
+      // Issued while the transaction is open: like sqflite, it must wait.
+      final outside = store.writeSyncCursor('outside');
+      await Future<void>.delayed(Duration.zero);
+      expect(store.cursor, 'inside');
+
+      gate.complete();
+      await expectLater(txn, throwsStateError);
+      await outside;
+      expect(store.cursor, 'outside');
+    });
+
+    test('the in-memory fake fails where the real store would deadlock '
+        '(KAN-120)', () async {
+      // Guards the guard: a repository change that touches the outer store
+      // inside a transaction must fail here rather than hang on device.
+      await expectLater(
+        store.inTransaction((_) => store.readSyncCursor()),
+        throwsStateError,
+      );
+      await expectLater(
+        store.inTransaction((_) => store.inTransaction((_) async {})),
+        throwsStateError,
+      );
+      // The handed store works, and nested transactions on it join.
+      final value = await store.inTransaction(
+        (txn) => txn.inTransaction((inner) async {
+          await inner.writeSyncCursor('joined');
+          return inner.readSyncCursor();
+        }),
+      );
+      expect(value, 'joined');
+      // Calls outside any transaction are unaffected.
+      expect(await store.readSyncCursor(), 'joined');
+    });
+
+    test('a first-day seed that fails mid-merge leaves the day unseeded '
+        '(KAN-120)', () async {
+      store.cursor = 'cursor-0';
+      final dateKey = NutritionApiService.formatDate(today);
+      Map<String, dynamic> entryJson(String uuid, int id) => {
+        'id': id,
+        'client_uuid': uuid,
+        'meal_type': 'lunch',
+        'consumed_at': '${dateKey}T12:00:00Z',
+        'quantity_g': 100,
+        'kcal': 150,
+        'food_item': {'id': 7, 'name': 'Seed Food', 'kcal_100g': 150},
+      };
+      api.dayPayload = {
+        'date': dateKey,
+        'totals': {'kcal': 300, 'protein_g': 0, 'carbs_g': 0, 'fat_g': 0},
+        'meals': {
+          'breakfast': [],
+          'lunch': [entryJson('seed-1', 1), entryJson('seed-2', 2)],
+          'dinner': [],
+          'snacks': [],
+        },
+      };
+      // The second entry fails after the first already merged.
+      store.failUpsertFor.add('seed-2');
+
+      await expectLater(repo.refreshDay(today), throwsStateError);
+
+      expect(await store.isDaySeeded(dateKey), isFalse);
+      expect(store.entries, isEmpty);
+    });
+
     test('keeps a pending local change over an older server delta', () async {
       await seedToday();
       final uuid = 'contested';
@@ -640,6 +808,206 @@ void main() {
       expect(store.outbox, isEmpty);
       expect(store.cursor, isNull);
       expect(store.dayPayloads, isEmpty);
+    });
+  });
+
+  // Each test pins behavior a surviving mutant showed no test asserted
+  // (KAN-130 mutation run on nutrition_repository.dart).
+  group('mutation-found gaps (KAN-130)', () {
+    test(
+      'a stored cursor is reused; an empty one is re-bootstrapped',
+      () async {
+        await seedToday();
+        store.cursor = 'cursor-7';
+        await repo.refreshDay(today);
+        expect(api.syncSinces, isNot(contains(null)));
+        expect(api.syncSinces.first, 'cursor-7');
+
+        api.syncSinces.clear();
+        store.cursor = '';
+        await repo.refreshDay(today);
+        expect(api.syncSinces.first, isNull);
+        expect(store.cursor, 'cursor-0');
+      },
+    );
+
+    test('first open also pulls deltas past the bootstrap cursor', () async {
+      // An entry created between the cursor bootstrap and the full-day fetch
+      // only arrives through the delta pull that follows the seed.
+      api.deltaPages.add(
+        SyncPage(
+          entries: [
+            SyncEntry(entry: _serverEntry(uuid: 'late'), deleted: false),
+          ],
+          nextCursor: 'cursor-1',
+          hasMore: false,
+        ),
+      );
+
+      await repo.refreshDay(today);
+
+      expect(store.entries.containsKey('late'), isTrue);
+      expect(store.cursor, 'cursor-1');
+    });
+
+    test('a queued edit carries only the fields that changed', () async {
+      await seedToday();
+      api.offline = true;
+      store.entries['e'] = makeStoredEntry(uuid: 'e', serverId: 9);
+      final entry = (await repo.readCachedDay(today))!.meals['breakfast']!;
+
+      await repo.updateEntry(entry.single, quantityG: 80);
+      await repo.updateEntry(entry.single, mealType: 'dinner');
+
+      expect(store.outbox.map((op) => op.payload).toList(), [
+        {'quantity_g': 80.0},
+        {'meal_type': 'dinner'},
+      ]);
+    });
+
+    test('deleting a synced entry with a queued edit tombstones it', () async {
+      await seedToday();
+      api.offline = true;
+      store.entries['s'] = makeStoredEntry(uuid: 's', serverId: 5);
+      final entry = (await repo.readCachedDay(today))!.meals['breakfast']!;
+      await repo.updateEntry(entry.single, quantityG: 50);
+
+      await repo.deleteEntry(entry.single);
+
+      // The server knows this entry, so it needs a queued delete. Purging it
+      // locally would leave it alive on every other device.
+      expect(store.entries['s']!.deleted, isTrue);
+      expect(store.outbox.map((op) => op.kind), contains('delete'));
+    });
+
+    test('stops paging when the cursor does not advance', () async {
+      await seedToday();
+      api.deltaPages.add(
+        const SyncPage(entries: [], nextCursor: 'cursor-0', hasMore: true),
+      );
+
+      await repo.refreshDay(today);
+
+      expect(api.syncCalls, 1);
+    });
+
+    test('a newer remote delete cancels the stale queued edit', () async {
+      await seedToday();
+      final localTime = DateTime.now().toUtc().subtract(
+        const Duration(hours: 1),
+      );
+      store.entries['d'] = makeStoredEntry(
+        uuid: 'd',
+        serverId: 8,
+        updatedAt: localTime,
+        pending: true,
+      );
+      await store.enqueueOp(
+        kind: 'update',
+        entryUuid: 'd',
+        payload: {'quantity_g': 10},
+        queuedAt: localTime,
+      );
+      api.updatesUnreachable = true; // the edit is still queued at pull time
+      api.deltaPages.add(
+        SyncPage(
+          entries: [
+            SyncEntry(
+              entry: _serverEntry(
+                uuid: 'd',
+                updatedAt: localTime.add(const Duration(minutes: 30)),
+              ),
+              deleted: true,
+            ),
+          ],
+          nextCursor: 'cursor-1',
+          hasMore: false,
+        ),
+      );
+
+      await repo.refreshDay(today);
+
+      expect(store.entries.containsKey('d'), isFalse);
+      expect(store.outbox, isEmpty);
+    });
+
+    test('groups by the local calendar day for any date', () async {
+      // Month != day, so swapped DateTime arguments would pick another day;
+      // neighbours on both sides catch a range that starts or ends wrong.
+      store.entries['prev'] = makeStoredEntry(
+        uuid: 'prev',
+        consumedAt: DateTime(2026, 3, 13, 9),
+      );
+      store.entries['m'] = makeStoredEntry(
+        uuid: 'm',
+        consumedAt: DateTime(2026, 3, 14, 9),
+      );
+      store.entries['next'] = makeStoredEntry(
+        uuid: 'next',
+        consumedAt: DateTime(2026, 3, 15, 9),
+      );
+
+      final log = await repo.readCachedDay(DateTime(2026, 3, 14));
+
+      expect(log!.meals['breakfast']!.map((e) => e.uuid), ['m']);
+    });
+
+    test('locally composed totals sum every entry by quantity', () async {
+      await seedToday();
+      store.entries['a'] = makeStoredEntry(uuid: 'a', quantityG: 50, kcal: 75);
+      // 50 g and 300 g: factors 0.5 and 3, so dividing instead of
+      // multiplying gives different totals (50/200 would coincide).
+      store.entries['b'] = makeStoredEntry(
+        uuid: 'b',
+        quantityG: 300,
+        kcal: 450,
+      );
+
+      final totals = (await repo.refreshDay(today)).totals;
+
+      // makeTestFood: 10 g protein, 20 g carbs, 5 g fat per 100 g.
+      expect(totals.kcal, 525);
+      expect(totals.proteinG, closeTo(35, 1e-9));
+      expect(totals.carbsG, closeTo(70, 1e-9));
+      expect(totals.fatG, closeTo(17.5, 1e-9));
+    });
+
+    test('server ids survive conversion; 0 means "no server id"', () async {
+      await seedToday();
+      api.offline = true;
+      // Not in the local store yet, so the edit converts it from scratch.
+      final known = NutritionEntry(
+        id: 7,
+        uuid: 'not-stored',
+        mealType: 'lunch',
+        consumedAt: DateTime.now().toUtc(),
+        quantityG: 100,
+        kcal: 150,
+        foodItem: makeTestFood(),
+      );
+      await repo.updateEntry(known, quantityG: 120);
+      expect(store.entries['not-stored']!.serverId, 7);
+
+      api.offline = false;
+      api.deltaPages.add(
+        SyncPage(
+          entries: [
+            SyncEntry(
+              entry: _serverEntry(uuid: 'from-server', id: 42),
+              deleted: false,
+            ),
+            SyncEntry(
+              entry: _serverEntry(uuid: 'no-id', id: 0),
+              deleted: false,
+            ),
+          ],
+          nextCursor: 'cursor-1',
+          hasMore: false,
+        ),
+      );
+      await repo.refreshDay(today);
+      expect(store.entries['from-server']!.serverId, 42);
+      expect(store.entries['no-id']!.serverId, isNull);
     });
   });
 }

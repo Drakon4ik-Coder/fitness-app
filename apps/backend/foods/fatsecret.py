@@ -26,6 +26,13 @@ _TOKEN_CACHE_KEY = "fatsecret:oauth-token"
 _SEARCH_V1_CACHE_KEY = "fatsecret:search-use-v1"
 _SEARCH_V1_CACHE_TTL = 60 * 60
 
+# This worker's own copy of the token as (token, monotonic expiry), used only
+# when the shared cache can't hand it back. During a Redis outage the cache
+# reads as a miss (config.cache.ResilientRedisCache), and without this copy
+# every FatSecret search would first fetch a brand-new token: an extra round
+# trip per keystroke and a burst FatSecret's token endpoint may rate-limit.
+_local_token: tuple[str, float] | None = None
+
 # FatSecret documents these as unknown method, missing OAuth 2.0 scope, and
 # API not found. They are the only application errors that prove search v3 is
 # unavailable; request-limit, temporary-system, timeout, and unknown errors
@@ -92,13 +99,17 @@ def _fetch_token() -> str:
     # the lifetime. Deduct it (ceil, measured from before the request: a
     # strictly conservative bound) so the lifetime cap below can't quietly
     # serve a token past its true expiry.
-    remaining = max(expires_in - math.ceil(time.monotonic() - request_started), 0)
+    received = time.monotonic()
+    remaining = max(expires_in - math.ceil(received - request_started), 0)
     # Refresh 5 minutes early so an in-flight request never races an
     # expiring token; floor at 60s so a modest expires_in can't defeat
     # caching — but never cache past the token's remaining lifetime, or every
     # request in the stale window would burn a guaranteed 401 round trip
     # before the retry path recovers.
-    cache.set(_TOKEN_CACHE_KEY, token, timeout=min(max(remaining - 300, 60), remaining))
+    lifetime = min(max(remaining - 300, 60), remaining)
+    cache.set(_TOKEN_CACHE_KEY, token, timeout=lifetime)
+    global _local_token
+    _local_token = (token, received + lifetime)
     return token
 
 
@@ -106,7 +117,16 @@ def _get_token() -> str:
     token = cache.get(_TOKEN_CACHE_KEY)
     if token is not None:
         return token
+    if _local_token is not None and time.monotonic() < _local_token[1]:
+        return _local_token[0]
     return _fetch_token()
+
+
+def _forget_token() -> None:
+    """Drops the token everywhere it's kept, e.g. after FatSecret revoked it."""
+    global _local_token
+    _local_token = None
+    cache.delete(_TOKEN_CACHE_KEY)
 
 
 def _oauth1_signed_params(
@@ -164,7 +184,7 @@ def _call_platform(params: dict[str, str]) -> dict:
         # once with a freshly fetched token before giving up. (OAuth 1.0 has
         # no token to refresh — a 401 there falls straight through to the
         # generic upstream-error mapping.)
-        cache.delete(_TOKEN_CACHE_KEY)
+        _forget_token()
         token = _fetch_token()
         response = _post_platform(params, token)
 
