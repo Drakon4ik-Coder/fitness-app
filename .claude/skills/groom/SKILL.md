@@ -107,6 +107,20 @@ put the created keys into the parent's Subtasks section. `/deliver` finds the
 work units by reading the parent's child issues — a Subtasks list that only
 exists as text in the description means it runs the parent as one unit.
 
+Make it retry-safe, because an MCP timeout can land a create without you
+seeing the response, and a re-groom must not double the work units:
+1. Before creating anything, re-read the parent's existing children
+   (`parent = KAN-<n>` via JQL).
+2. Reuse a child whose summary matches a planned Subtask (update its
+   description instead of creating a new one); create only the missing ones.
+3. Children that no longer match the plan (a re-groom changed the split):
+   don't delete them — list them to the user and, on their OK, move them to
+   Done with a comment "superseded by re-groom".
+4. After a failed or timed-out create, re-read the children before retrying.
+5. Re-read the children once more at the end and confirm they match the plan
+   exactly. Only then add `groomed` and transition to Planned next — a
+   half-created set must never look groomed.
+
 Each Subtask's description must be one a cold-start worker can execute:
 
 ```
