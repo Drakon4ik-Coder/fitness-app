@@ -1,5 +1,6 @@
 from typing import Any
 
+from django.db.models import Q
 from rest_framework import serializers
 
 from foods.models import FoodItem
@@ -24,6 +25,23 @@ class MealEntryCreateSerializer(serializers.Serializer):
     # edits queued behind the create keep their LWW order (KAN-28). Write-only
     # input; the view pops it and passes the clamped time to save().
     client_updated_at = serializers.DateTimeField(required=False, write_only=True)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        # KAN-150 (IDOR): scope selectable foods to global items and the
+        # caller's own custom foods, failing closed to global-only when no
+        # authenticated user is in context. Keep soft-deleted custom foods
+        # selectable so re-logging from history continues to work.
+        food_field = self.fields["food_item_id"]
+        if isinstance(food_field, serializers.PrimaryKeyRelatedField):
+            if user is not None and not user.is_anonymous:
+                food_field.queryset = FoodItem.objects.filter(
+                    Q(owner__isnull=True) | Q(owner=user)
+                )
+            else:
+                food_field.queryset = FoodItem.objects.filter(owner__isnull=True)
 
     def create(self, validated_data: dict[str, Any]) -> MealEntry:
         request = self.context.get("request")
