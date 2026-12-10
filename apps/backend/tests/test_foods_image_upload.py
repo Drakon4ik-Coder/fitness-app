@@ -717,3 +717,31 @@ def test_upload_long_signature_fits_image_column(tmp_path) -> None:
     image_max_len = FoodItem._meta.get_field("image").max_length
     assert image_max_len is not None
     assert len(item.image.name) <= image_max_len
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_upload_signature_sent_as_file_part_is_rejected(tmp_path) -> None:
+    # DRF merges multipart files into request.data, so a file part named
+    # image_signature must be a 400, not an AttributeError 500.
+    user, client = _auth_user_client()
+    item = _create_custom_food(user)
+
+    with override_settings(MEDIA_ROOT=tmp_path):
+        response = client.post(
+            f"/api/v1/foods/{item.pk}/images",
+            {
+                "image": SimpleUploadedFile(
+                    "image.jpg", _make_jpeg(), content_type="image/jpeg"
+                ),
+                "image_signature": SimpleUploadedFile(
+                    "sig.txt", b"front_en.1", content_type="text/plain"
+                ),
+            },
+            format="multipart",
+        )
+
+    assert response.status_code == 400
+    assert _stored_files(tmp_path) == set()
+    item.refresh_from_db()
+    assert not item.image

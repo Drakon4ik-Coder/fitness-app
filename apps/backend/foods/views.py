@@ -260,7 +260,12 @@ class FoodImageUploadView(APIView):
         return self._size_guard is not None and self._size_guard.too_big
 
     def _read_signature(self, request: Request) -> str | None:
-        incoming_sig = (request.data.get("image_signature") or "").strip() or None
+        raw_sig = request.data.get("image_signature")
+        # DRF merges multipart file parts into request.data, so a file sent
+        # under this name arrives as an UploadedFile, not a string.
+        if raw_sig is not None and not isinstance(raw_sig, str):
+            raise ValueError("image_signature must be a string.")
+        incoming_sig = (raw_sig or "").strip() or None
         max_len = FoodItem._meta.get_field("image_signature").max_length
         if incoming_sig is not None and max_len is not None:
             if len(incoming_sig) > max_len:
