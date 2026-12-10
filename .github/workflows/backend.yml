@@ -176,6 +176,16 @@ jobs:
       # staging-update-trigger). Step-level, not job-level, so the job's
       # check run stays green. PRs (incl. the develop→main release train)
       # and main still block: prod must stay compatible with released apps.
+      # Without --fail-on a non-zero exit can only be a load/parse or image
+      # pull error. It stays blocking everywhere, so the warning below can't
+      # hide a broken spec behind a "breaking change" label.
+      - name: Load check (oasdiff)
+        if: steps.released.outputs.found == 'true'
+        run: |
+          docker run --rm \
+            -v /tmp/released-openapi.yaml:/base.yaml:ro \
+            -v "$GITHUB_WORKSPACE/contracts/openapi.yaml":/revision.yaml:ro \
+            tufin/oasdiff breaking /base.yaml /revision.yaml > /dev/null
       - name: Breaking-change check (oasdiff)
         if: steps.released.outputs.found == 'true'
         continue-on-error: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
@@ -207,27 +217,35 @@ jobs:
     permissions:
       contents: read
       actions: write
+      checks: read
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # `before` can be any number of commits back
+          fetch-depth: 0 # the last cleared commit can be several pushes back
           persist-credentials: false
       - name: Dispatch Mobile Staging Distribution when the contract changed
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          # An all-zero or unknown `before` (new branch, force-push) means
-          # the push's range is unknowable; dispatch and let the staging
-          # workflow's own oasdiff verdict decide.
-          if ! [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] || [[ "$BEFORE" =~ ^0+$ ]] \
-            || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            echo "push range unknown; dispatching"
-          elif git diff --quiet "$BEFORE" "$SHA" -- contracts/openapi.yaml; then
-            echo "contracts/openapi.yaml unchanged; nothing to dispatch"
+          # Diff from the last develop commit this job succeeded on, not from
+          # the push's `before`: a contract change whose own CI went red
+          # never got here, and the green push that follows must still
+          # carry it to staging.
+          PREV=""
+          for C in $(git rev-list --first-parent -n 20 "$SHA^" 2>/dev/null || true); do
+            OK=$(gh api "repos/$GH_REPO/commits/$C/check-runs?check_name=staging-update-trigger&filter=latest" \
+              --jq '[.check_runs[] | select(.conclusion == "success")] | length')
+            if [ "$OK" -gt 0 ]; then PREV=$C; break; fi
+          done
+          if [ -z "$PREV" ]; then
+            # Unknown range: dispatch and let the staging workflow's own
+            # oasdiff verdict decide.
+            echo "no cleared develop commit in the last 20; dispatching"
+          elif git diff --quiet "$PREV" "$SHA" -- contracts/openapi.yaml; then
+            echo "contracts/openapi.yaml unchanged since $PREV; nothing to dispatch"
             exit 0
           fi
           gh workflow run mobile-staging.yml --ref develop -f mode=auto -f sha="$SHA"

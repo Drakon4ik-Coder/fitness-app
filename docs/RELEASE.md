@@ -88,10 +88,13 @@ starts the app normally (offline-first); only a definitive too-old verdict
 blocks.
 
 **Staging** raises its own minimum automatically (KAN-142). When a
-CI-green push to `develop` changes `contracts/openapi.yaml`, Backend CI's
+CI-green push to `develop` changed `contracts/openapi.yaml` since the last
+`develop` commit Backend CI cleared (so a change whose own CI went red is
+still picked up by the next green push), Backend CI's
 `staging-update-trigger` job dispatches **Mobile Staging Distribution**
-(`mobile-staging.yml`) in `auto` mode for that commit. It diffs the
-commit's contract against the one at the newest `staging-build-N` tag with
+(`mobile-staging.yml`) in `auto` mode. The run takes the newest `develop`
+commit Backend CI has cleared (dispatches can finish out of order) and diffs
+its contract against the one at the newest `staging-build-N` tag with
 `oasdiff breaking`. Not breaking → nothing is built. Breaking → it builds
 and distributes a staging APK whose build number N is that workflow's run
 number, tags the commit `staging-build-N`, then raises the staging

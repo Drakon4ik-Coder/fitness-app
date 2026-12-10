@@ -12,5 +12,14 @@ on:
 jobs:
   backend:
     uses: ./.github/workflows/backend.yml
+    # A called workflow's jobs can't ask for more than the caller grants,
+    # and GitHub checks that before any job's `if`. backend.yml's
+    # staging-update-trigger (develop pushes only, never this run) declares
+    # actions: write + checks: read, so grant them or the drift run fails
+    # to start on a repo whose default token is read-only (KAN-142).
+    permissions:
+      contents: read
+      actions: write
+      checks: read
   mobile:
     uses: ./.github/workflows/mobile.yml

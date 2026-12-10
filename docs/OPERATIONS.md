@@ -88,7 +88,8 @@ the job that raises the minimum writes its outcome there too. The flow, and why 
    the variable `RENDER_STAGING_SERVICE_ID` (the `srv-…` id in the staging
    service's dashboard URL). Only the job that raises the minimum uses this
    environment, so manual runs that should raise it must be started from
-   `develop`.
+   `develop`. (A build of any other branch still reaches testers, but is
+   never tagged and never raises the minimum.)
 3. Seed the baseline: run **Mobile Staging Distribution** by hand from
    `develop` once after the KAN-142 merge. Its `staging-build-N` tag is
    what auto mode diffs against; until it exists, breaking changes build
