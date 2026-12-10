@@ -285,13 +285,18 @@ Upload rules (KAN-149, `FoodImageUploadView` + `foods/images.py` +
   non-deleted foods; anything else is the same `404 Not found.` A shared
   food accepts only a first image or a repair (no file / `failed`); once it
   has a working image, uploads answer 200 with the current state and write
-  nothing (only promotion changes shared data).
+  nothing (only promotion changes shared data). "Working" is the row state
+  (`images_ok`), not a disk probe: a lost media file is healed by
+  `repair_food_images`, never by letting uploads overwrite shared rows.
 - **Limits:** `MaxSizeUploadHandler` (installed for this view only) refuses
   a declared Content-Length over 5 MB + 64 KB and cuts the stream once file
   bytes pass 5 MB, so nothing larger reaches temp files; Render has no proxy
-  limit in front of Django. Decoding rejects headers over 40M pixels before
-  any pixel is decoded, and stored images are downscaled to a 1024 px
-  longest edge (JPEG q85).
+  limit in front of Django. This relies on WSGI (gunicorn): under ASGI the
+  whole body is spooled before any upload handler runs, so a move to ASGI
+  needs a server-level body limit. Only the JPEG/PNG/WebP decoders may parse
+  an upload; decoding rejects headers over 40M pixels before any pixel is
+  decoded, and stored images are downscaled to a 1024 px longest edge
+  (JPEG q85).
 - **Ordering:** the body is parsed and decoded outside any transaction; the
   new file is saved under a fresh name, then the row is re-checked under
   `select_for_update()` and updated, and the old file is deleted only in

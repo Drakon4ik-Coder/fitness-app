@@ -32,11 +32,16 @@ class MaxSizeUploadHandler(FileUploadHandler):
       the server may close the socket mid-upload and the client can see a
       connection reset rather than the 400; acceptable, since the app's image
       upload is best-effort and never legitimately this large.
-    * ``receive_data_chunk`` counts what actually arrives, for a server
-      where the declared length is not what bounds the stream (e.g. ASGI).
-      The count is cumulative over every file part: Django accepts up to
-      DATA_UPLOAD_MAX_NUMBER_FILES parts, so a per-file count would still let
-      one request write ~100x the cap to temp files.
+    * ``receive_data_chunk`` counts what actually reaches the parser, in
+      case the declared length ever stops bounding the read (a lying
+      Content-Length behind a buffering server). The count is cumulative over
+      every file part: Django accepts up to DATA_UPLOAD_MAX_NUMBER_FILES
+      parts, so a per-file count would still let one request write ~100x the
+      cap to temp files.
+
+    This is a WSGI defence. Django's ASGI handler spools the whole body to a
+    temp file before any upload handler runs, so under ASGI the cap would
+    need a server-level body limit instead.
 
     Either way the view sees ``too_big`` and answers 400; the parser just
     returns without the file, so the view must check the flag before treating
