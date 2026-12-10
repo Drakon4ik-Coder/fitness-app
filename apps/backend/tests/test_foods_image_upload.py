@@ -590,13 +590,20 @@ def test_upload_same_name_replacement_keeps_both_files_until_commit(
         item.refresh_from_db()
         old_name = item.image.name
 
-        with django_capture_on_commit_callbacks(execute=True):
+        with django_capture_on_commit_callbacks(execute=False) as callbacks:
             response = _upload(client, item.pk, "front_en.1")
 
         assert response.status_code == 200
         item.refresh_from_db()
-        assert item.image.name != old_name
-        assert default_storage.exists(item.image.name)
+        new_name = item.image.name
+        assert new_name != old_name
+        assert default_storage.exists(new_name)
+        assert default_storage.exists(old_name)
+
+        for callback in callbacks:
+            callback()
+
+        assert default_storage.exists(new_name)
         assert not default_storage.exists(old_name)
     assert item.image_status == FoodItem.IMAGE_STATUS_OK
 
