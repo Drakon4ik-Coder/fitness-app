@@ -25,9 +25,9 @@
 # Order inside one run is the safety property: build → upload → raise
 # MIN_SUPPORTED_APP_BUILD → redeploy → tag staging-build-<run_number>.
 # Upload before raise: the minimum can never name an APK that testers can't
-# install. Raise before tag: the tag is the next run's baseline, so a failed
-# raise leaves the old baseline in place and the next run (or a re-run)
-# raises again, instead of never.
+# install. Raise (redeploy live) before tag: the tag is the next run's
+# baseline, so a failed raise leaves the old one in place and a re-run, or
+# the next breaking-change run, can still raise it.
 #
 # The APK's versionCode is this workflow's own run_number. Never move the
 # build into a workflow_call reusable workflow: run_number would become the
@@ -409,7 +409,7 @@ jobs:
     # branch rule (develop only) is what keeps other refs from reaching it.
     environment: staging-render
     permissions: {}
-    timeout-minutes: 30 # bounds the wait for an in-flight Render deploy
+    timeout-minutes: 50 # two bounded 20-minute waits on Render deploys
     steps:
       # Plain curl and no third-party actions in this job: the Render key can
       # manage every service in the account. The key only ever lives in a
@@ -496,7 +496,30 @@ jobs:
               -d "{\"value\":\"$NEW_MIN\"}" "$API/env-vars/MIN_SUPPORTED_APP_BUILD"
           fi
           # Env var changes only take effect on the next deploy.
-          render --fail -o /dev/null -X POST -H 'Content-Type: application/json' \
-            -d "{\"commitId\":\"$LIVE_COMMIT\"}" "$API/deploys"
-          echo "MIN_SUPPORTED_APP_BUILD is now $NEW_MIN (was $CURRENT); staging redeploy of live commit ${LIVE_COMMIT:0:7} triggered" \
+          DEPLOY_ID=$(render --fail -X POST -H 'Content-Type: application/json' \
+            -d "{\"commitId\":\"$LIVE_COMMIT\"}" "$API/deploys" | jq -r '(.deploy // .) | .id // ""')
+          if ! [[ "$DEPLOY_ID" =~ ^dep-[a-z0-9]+$ ]]; then
+            echo "::error::Render returned no deploy id for the redeploy; check staging on the dashboard, then re-run this job"
+            exit 1
+          fi
+          # Accepted is not served: succeed only once the deploy is live, or
+          # the tag job would move the baseline past a break whose minimum
+          # never took effect. A failure here is fixed by re-running this job
+          # (equal value → no PUT, redeploy again).
+          for i in $(seq 1 40); do
+            sleep 30
+            STATUS=$(render --fail "$API/deploys/$DEPLOY_ID" | jq -r '(.deploy // .) | .status // ""') \
+              || STATUS=unreadable # transient API error: keep polling
+            case "$STATUS" in
+              live|deactivated) break ;; # deactivated = it went live, then a newer deploy replaced it
+              build_failed|update_failed|pre_deploy_failed|canceled)
+                echo "::error::staging redeploy $DEPLOY_ID ended $STATUS: MIN_SUPPORTED_APP_BUILD is set but not served; fix it, then re-run this job"
+                exit 1 ;;
+            esac
+            if [ "$i" -eq 40 ]; then
+              echo "::error::staging redeploy $DEPLOY_ID is still ${STATUS:-unknown} after 20 minutes; re-run this job once it is live"
+              exit 1
+            fi
+          done
+          echo "MIN_SUPPORTED_APP_BUILD is now $NEW_MIN (was $CURRENT); staging redeployed live commit ${LIVE_COMMIT:0:7} ($DEPLOY_ID is live)" \
             | tee -a "$GITHUB_STEP_SUMMARY"

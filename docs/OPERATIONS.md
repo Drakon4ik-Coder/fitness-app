@@ -66,7 +66,8 @@ staging APK (build N = Mobile Staging Distribution's run number), then
 raises the Render staging service's `MIN_SUPPORTED_APP_BUILD` to N and
 redeploys the commit already live on staging (never the branch tip, which
 could be a commit whose CI is still red; if a deploy is in flight the job
-waits for it first), and only then tags the commit `staging-build-N`, so
+waits for it first), waits until Render reports that redeploy live, and
+only then tags the commit `staging-build-N`, so
 older staging installs get the update dialog. A manual run of **Mobile
 Staging Distribution** with **force update** ticked does the same for
 breaks oasdiff can't see; it must be started from `develop` (from any
@@ -86,9 +87,11 @@ never lowered. The jobs run detect → distribute → raise-min-build → tag. A
 failed `raise-min-build` reruns with `tag` after it and no rebuild; a
 failed `tag` reruns alone; a failed `distribute` job rebuilds and
 re-uploads the APK (testers may get a second email). Because the tag comes
-last, a failed raise leaves the previous baseline in place, so the next
-breaking-change run still sees the break and raises: a failure raises
-twice, never zero times. **Re-run all jobs** also works but uploads the
+last, a failed raise (including a redeploy that never went live) leaves
+the previous baseline in place, so the break stays visible to the next
+breaking-change run. Nothing retries it before then, and until it succeeds
+older staging installs are not blocked, so re-run the failed jobs as soon
+as the cause is fixed. **Re-run all jobs** also works but uploads the
 APK again (testers get a second email), and a re-run of a run older than
 the newest `staging-build-N` tag does nothing. A failed run is not retried
 by the next push unless that push changes the contract again, so don't

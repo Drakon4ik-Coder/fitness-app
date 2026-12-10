@@ -104,8 +104,9 @@ number, raises the staging backend's `MIN_SUPPORTED_APP_BUILD` to N (never
 lowers it), redeploys the commit already live on staging so the new value
 applies, and only then tags the commit `staging-build-N`, so older staging
 installs hit the update dialog. The tag is the next run's baseline, so it
-moves only after a successful raise: a failed raise is retried by the next
-breaking-change run instead of being lost. A manual run
+moves only after a successful raise (the redeploy is live): a failed raise
+stays retryable, by **Re-run failed jobs** or the next breaking-change
+run, instead of being lost. A manual run
 with **force update** ticked does the same for breaks oasdiff can't see
 (same schema, changed meaning). A manual run without it always distributes;
 started from `develop` it also tags, and raises the minimum only if its
