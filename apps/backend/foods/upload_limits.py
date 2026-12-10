@@ -27,13 +27,16 @@ class MaxSizeUploadHandler(FileUploadHandler):
 
     * ``handle_raw_input`` refuses a declared Content-Length above the cap
       without reading anything. Under WSGI, Django reads at most
-      Content-Length bytes (and treats a missing one as 0), so this alone
-      bounds the read there.
-    * ``receive_data_chunk`` counts what actually arrives, for servers where
-      the declared length is not what bounds the stream (ASGI, chunked
-      bodies). The count is cumulative over every file part: Django accepts up
-      to DATA_UPLOAD_MAX_NUMBER_FILES parts, so a per-file count would still
-      let one request write ~100x the cap to temp files.
+      Content-Length bytes, and DRF treats a body without one (e.g. chunked)
+      as empty, so this alone bounds the read there. The unread body means
+      the server may close the socket mid-upload and the client can see a
+      connection reset rather than the 400; acceptable, since the app's image
+      upload is best-effort and never legitimately this large.
+    * ``receive_data_chunk`` counts what actually arrives, for a server
+      where the declared length is not what bounds the stream (e.g. ASGI).
+      The count is cumulative over every file part: Django accepts up to
+      DATA_UPLOAD_MAX_NUMBER_FILES parts, so a per-file count would still let
+      one request write ~100x the cap to temp files.
 
     Either way the view sees ``too_big`` and answers 400; the parser just
     returns without the file, so the view must check the flag before treating
