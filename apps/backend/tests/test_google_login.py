@@ -83,7 +83,7 @@ def test_google_login_claims_unverified_account() -> None:
     assert user.email_verified is True
     assert user.has_usable_password() is False
     login = _password_login("dup@example.com")
-    assert login.status_code != 200
+    assert login.status_code == 401
     assert "access" not in login.data and "refresh" not in login.data
     assert _is_blacklisted(seeded["jti"])
     assert not _is_blacklisted(RefreshToken(response.data["refresh"])["jti"])
@@ -178,6 +178,40 @@ def test_claim_skips_row_verified_since_the_unlocked_read() -> None:
     assert user.accepted_policy_version == settings.POLICY_VERSION
     assert PolicyAcceptance.objects.filter(user=user).exists()
     assert not _is_blacklisted(seeded["jti"])
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_claim_leaves_row_deactivated_since_the_unlocked_read() -> None:
+    # The view's is_active gate also ran on the unlocked read; an account
+    # disabled in between must be neither claimed nor signed in.
+    user, seeded = _seed_account("gone@example.com", email_verified=False)
+    stale = get_user_model().objects.get(pk=user.pk)
+    user.is_active = False
+    user.save(update_fields=["is_active"])
+
+    assert _claim_unverified_account(stale) is False
+
+    user.refresh_from_db()
+    assert user.email_verified is False
+    assert user.check_password(PASSWORD)
+    assert user.accepted_policy_version == settings.POLICY_VERSION
+    assert not _is_blacklisted(seeded["jti"])
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_google_login_refuses_when_claim_finds_row_deactivated() -> None:
+    _seed_account("gone@example.com", email_verified=False)
+
+    with (
+        patch(VERIFY, return_value=_claims(email="gone@example.com")),
+        patch("accounts.views._claim_unverified_account", return_value=False),
+    ):
+        response = APIClient().post(URL, {"id_token": "x"}, format="json")
+
+    assert response.status_code == 401
+    assert "access" not in response.data and "refresh" not in response.data
 
 
 @pytest.mark.django_db

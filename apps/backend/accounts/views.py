@@ -129,20 +129,24 @@ class GoogleLoginView(APIView):
         # Deactivated accounts must not be able to sign in, mirroring the
         # is_active check the password flow gets for free via authenticate().
         if not user.is_active:
-            return Response(
-                {"detail": "This account is disabled."},
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
-
-        if not user.email_verified:
-            _claim_unverified_account(user)
+            return _account_disabled()
+        if not user.email_verified and not _claim_unverified_account(user):
+            # Deactivated between the unlocked read above and the claim's lock.
+            return _account_disabled()
 
         # Mint OUR tokens — same shape as /token.
         refresh = RefreshToken.for_user(user)
         return Response({"access": str(refresh.access_token), "refresh": str(refresh)})
 
 
-def _claim_unverified_account(user: User) -> None:
+def _account_disabled() -> Response:
+    return Response(
+        {"detail": "This account is disabled."},
+        status=status.HTTP_401_UNAUTHORIZED,
+    )
+
+
+def _claim_unverified_account(user: User) -> bool:
     """Hand an unverified row to the inbox owner Google just vouched for.
 
     Account pre-hijacking: anyone can register the victim's email with a
@@ -158,6 +162,9 @@ def _claim_unverified_account(user: User) -> None:
 
     One transaction: a verified row that still carries the old password is
     exactly the hijack, so it must never be committed, even part-way.
+
+    Returns False, touching nothing, when the locked row turns out to be
+    deactivated; the caller must then refuse the sign-in.
     """
     with transaction.atomic():
         # The caller's unverified check ran on an unlocked read. If a password
@@ -166,8 +173,10 @@ def _claim_unverified_account(user: User) -> None:
         # No exemption for staff rows: the admin can promote a self-registered
         # row, so a staff flag says nothing about who set the password.
         locked = User.objects.select_for_update().get(pk=user.pk)
+        if not locked.is_active:
+            return False
         if locked.email_verified:
-            return
+            return True
         locked.set_unusable_password()
         locked.email_verified = True
         locked.accepted_policy_version = ""
@@ -176,6 +185,7 @@ def _claim_unverified_account(user: User) -> None:
         )
         locked.policy_acceptances.all().delete()
         _revoke_refresh_tokens(locked)
+    return True
 
 
 class EmailVerifiedTokenObtainPairView(TokenObtainPairView):
