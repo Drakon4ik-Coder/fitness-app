@@ -308,14 +308,26 @@ class NutritionRepository {
   // --- outbox replay ---
 
   /// Replays queued offline writes in order. Only a definitive server
-  /// rejection (see [_isDefinitiveRejection]) drops an op — the next delta
-  /// pull restores the server's truth locally. Any other failure (offline,
-  /// 5xx, 408, 429, 403 policy re-consent, a status-less error) stops the
-  /// replay and keeps that op and every op behind it for the next refresh or
-  /// write, exactly as when offline. Throws nothing except unauthorized,
-  /// which callers turn into a logout.
+  /// rejection (see [_isDefinitiveRejection]) drops anything, and replay
+  /// then moves on to the next op: a rejected create purges the local row
+  /// and every op queued for its uuid (the server never had the entry); a
+  /// rejected update or delete drops just that op, and the next delta pull
+  /// restores the server's truth locally. Any other failure (offline, 5xx,
+  /// 408, 429, 403 policy re-consent, a status-less error) stops the replay
+  /// and keeps that op and every op behind it for the next refresh or write,
+  /// exactly as when offline. Throws nothing except unauthorized, which
+  /// callers turn into a logout.
   Future<void> pushOutbox() async {
+    // Uuids purged by a rejected create during this pass. The loop walks a
+    // snapshot taken before it started, so ops queued behind that create
+    // (edits, deletes) are still in it even though the purge removed them
+    // from the store. They belong to an entry the server refused, so sending
+    // them can only fail (or touch a KAN-39 tombstone) for nothing.
+    final purged = <String>{};
     for (final op in await _store.readOutbox()) {
+      if (purged.contains(op.entryUuid)) {
+        continue;
+      }
       try {
         await _replayOp(op);
       } on ApiException catch (error) {
@@ -333,6 +345,11 @@ class NutritionRepository {
           logError('Outbox replay deferred', error, StackTrace.current);
           return;
         }
+        if (op.kind == OutboxOp.create) {
+          await _purgeRejectedCreate(op, error);
+          purged.add(op.entryUuid);
+          continue;
+        }
         // Server verdict: replaying again can't succeed. Drop the op and let
         // delta sync converge this entry back to the server state.
         await _store.inTransaction((txn) async {
@@ -341,6 +358,24 @@ class NutritionRepository {
         });
       }
     }
+  }
+
+  /// The server definitively refused to create [op]'s entry, so it exists
+  /// nowhere but on this device. Purging matches the server's truth: kept,
+  /// the row would lose its pending flag once its ops drained and show as a
+  /// synced meal that no other device or backup has (KAN-148). This is not a
+  /// tombstone and queues nothing — there is nothing server-side to delete;
+  /// on a KAN-39 undo re-create the server already holds the tombstone.
+  Future<void> _purgeRejectedCreate(OutboxOp op, ApiException error) async {
+    // Ops and row go together, as in [deleteEntry]'s never-synced path: a
+    // crash between the two would strand a pending row with no op behind it,
+    // or replay edits for an entry the server never accepted.
+    await _store.inTransaction((txn) async {
+      await txn.removeOpsFor(op.entryUuid);
+      await txn.purgeEntry(op.entryUuid);
+    });
+    // The error only: the op payload is health data.
+    logError('Outbox create rejected', error, StackTrace.current);
   }
 
   /// Whether [error] is a verdict on the op itself, so replaying it can never
