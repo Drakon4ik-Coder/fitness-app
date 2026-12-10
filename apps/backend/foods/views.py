@@ -1,5 +1,6 @@
 import logging
 from typing import Any
+from uuid import uuid4
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
@@ -289,11 +290,17 @@ class FoodImageUploadView(APIView):
     def _store_new_image(
         self, item: FoodItem, incoming_sig: str | None, image_bytes: bytes
     ) -> str:
-        # Mirrors FieldFile.save without touching the row: the storage picks
-        # a free name, so the file the row points at now is never overwritten,
-        # and max_length trims long signatures to fit the column.
+        # Mirrors FieldFile.save without touching the row. The random prefix
+        # makes every upload's name new, never a name that was merely freed:
+        # a row whose file went missing still has its old name queued for an
+        # on-commit delete by whichever upload replaces it, and reusing that
+        # name would let the delete take this upload's live file. It leads so
+        # that max_length trimming (which cuts from the end) keeps it.
         field = item.image.field
-        name = field.generate_filename(item, f"{safe_signature(incoming_sig)}.jpg")
+        unique = uuid4().hex[:12]
+        name = field.generate_filename(
+            item, f"{unique}-{safe_signature(incoming_sig)}.jpg"
+        )
         return default_storage.save(
             name, ContentFile(image_bytes), max_length=field.max_length
         )

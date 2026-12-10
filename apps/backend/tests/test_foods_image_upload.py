@@ -745,3 +745,32 @@ def test_upload_signature_sent_as_file_part_is_rejected(tmp_path) -> None:
     assert _stored_files(tmp_path) == set()
     item.refresh_from_db()
     assert not item.image
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_upload_never_reuses_a_name_pending_deletion(
+    tmp_path, django_capture_on_commit_callbacks
+) -> None:
+    # The row's file went missing (volume loss), so its name is free again.
+    # Upload A replaces it and schedules that name for deletion on commit; if
+    # upload B were stored under the same freed name, A's callback would
+    # delete B's live file.
+    user, client = _auth_user_client()
+    item = _create_custom_food(user)
+
+    with override_settings(MEDIA_ROOT=tmp_path):
+        assert _upload(client, item.pk, "front_en.1").status_code == 200
+        item.refresh_from_db()
+        default_storage.delete(item.image.name)
+
+        with django_capture_on_commit_callbacks(execute=False) as upload_a:
+            assert _upload(client, item.pk, "front_en.2").status_code == 200
+        assert _upload(client, item.pk, "front_en.1").status_code == 200
+
+        for callback in upload_a:
+            callback()
+
+        item.refresh_from_db()
+        assert item.image_signature == "front_en.1"
+        assert default_storage.exists(item.image.name)
