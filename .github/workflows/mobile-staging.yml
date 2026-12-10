@@ -462,8 +462,10 @@ jobs:
           # skips render.yaml's checksPass, so a red develop commit that
           # landed during the APK build would reach staging. Resolved before
           # any write, so an unexpected API answer changes nothing.
+          # `|| return`: set -e doesn't reach inside $( ), and an API error
+          # must fail the job, not reuse the previous call's file.
           deploys() {
-            render --fail -o "$RUNNER_TEMP/deploys.json" "$API/deploys?limit=20"
+            render --fail -o "$RUNNER_TEMP/deploys.json" "$API/deploys?limit=20" || return 1
             # List items are {deploy, cursor}; tolerate bare deploys too.
             jq -c '[.[] | (.deploy // .)]' "$RUNNER_TEMP/deploys.json"
           }
