@@ -5,7 +5,7 @@ from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.utils import timezone
@@ -129,19 +129,63 @@ class GoogleLoginView(APIView):
         # Deactivated accounts must not be able to sign in, mirroring the
         # is_active check the password flow gets for free via authenticate().
         if not user.is_active:
-            return Response(
-                {"detail": "This account is disabled."},
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
-
-        # If the email is already in use, let the user in and verify it.
-        if not user.email_verified:
-            user.email_verified = True
-            user.save(update_fields=["email_verified"])
+            return _account_disabled()
+        if not user.email_verified and not _claim_unverified_account(user):
+            # Deactivated between the unlocked read above and the claim's lock.
+            return _account_disabled()
 
         # Mint OUR tokens — same shape as /token.
         refresh = RefreshToken.for_user(user)
         return Response({"access": str(refresh.access_token), "refresh": str(refresh)})
+
+
+def _account_disabled() -> Response:
+    return Response(
+        {"detail": "This account is disabled."},
+        status=status.HTTP_401_UNAUTHORIZED,
+    )
+
+
+def _claim_unverified_account(user: User) -> bool:
+    """Hand an unverified row to the inbox owner Google just vouched for.
+
+    Account pre-hijacking: anyone can register the victim's email with a
+    password of their own. If Google then verified the row as-is, the
+    attacker's password would pass the verified-email login gate and they
+    would share the victim's account. Google proves who owns the inbox, not
+    who set the password or ticked the consent boxes, so everything the
+    unproven registrant set is discarded: the password, any refresh tokens
+    (none should have reached the registrant, as /token refuses unverified
+    users; defence in depth), and the policy/health-data consent, which must
+    rest on the owner's own act (GDPR Art. 9), so the consent gate asks them
+    afresh.
+
+    One transaction: a verified row that still carries the old password is
+    exactly the hijack, so it must never be committed, even part-way.
+
+    Returns False, touching nothing, when the locked row turns out to be
+    deactivated; the caller must then refuse the sign-in.
+    """
+    with transaction.atomic():
+        # The caller's unverified check ran on an unlocked read. If a password
+        # reset or a parallel claim verified the row since, the password just
+        # set or the session just minted must not be wiped by a stale claim.
+        # No exemption for staff rows: the admin can promote a self-registered
+        # row, so a staff flag says nothing about who set the password.
+        locked = User.objects.select_for_update().get(pk=user.pk)
+        if not locked.is_active:
+            return False
+        if locked.email_verified:
+            return True
+        locked.set_unusable_password()
+        locked.email_verified = True
+        locked.accepted_policy_version = ""
+        locked.save(
+            update_fields=["password", "email_verified", "accepted_policy_version"]
+        )
+        locked.policy_acceptances.all().delete()
+        _revoke_refresh_tokens(locked)
+    return True
 
 
 class EmailVerifiedTokenObtainPairView(TokenObtainPairView):
