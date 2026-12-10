@@ -187,3 +187,14 @@ def test_truncated_jpeg_rejected_instead_of_server_error() -> None:
 
     with pytest.raises(ValueError, match="^File is not a valid image.$"):
         validate_and_normalize_image(raw[: len(raw) // 2], "image/jpeg")
+
+
+@pytest.mark.parametrize("fmt", ["TIFF", "GIF", "BMP", "ICO"])
+def test_formats_outside_the_allowlist_are_not_parsed(fmt: str) -> None:
+    # The declared type passes the allowlist, but Pillow must not sniff and
+    # run another format's decoder on the bytes.
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), color=(1, 2, 3)).save(buf, format=fmt)
+
+    with pytest.raises(ValueError, match="^File is not a valid image.$"):
+        validate_and_normalize_image(buf.getvalue(), "image/png")

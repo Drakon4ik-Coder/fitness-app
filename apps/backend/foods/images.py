@@ -14,6 +14,7 @@ MAX_IMAGE_PIXELS = 40_000_000
 # Large enough for the app's food thumbnails and detail header.
 MAX_IMAGE_EDGE = 1024
 _ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
+_ALLOWED_FORMATS = ("JPEG", "PNG", "WEBP")
 _TOO_LARGE = "Image dimensions are too large."
 _INVALID = "File is not a valid image."
 
@@ -32,7 +33,10 @@ def _open_bounded(raw: bytes) -> Image.Image:
     with warnings.catch_warnings():
         warnings.simplefilter("error", Image.DecompressionBombWarning)
         try:
-            img = Image.open(io.BytesIO(raw))
+            # Only the decoders behind the allowed content types: Pillow
+            # would otherwise sniff and parse any format it knows (TIFF, ICO,
+            # PSD, EPS…) whatever the client declared.
+            img = Image.open(io.BytesIO(raw), formats=_ALLOWED_FORMATS)
         except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
             raise ValueError(_TOO_LARGE) from exc
         except Exception as exc:
