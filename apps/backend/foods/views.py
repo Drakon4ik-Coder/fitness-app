@@ -207,16 +207,24 @@ def _find_uploadable_food(
     ).first()
 
 
+def _has_working_image(item: FoodItem) -> bool:
+    # images_ok trusts the row; a file lost from the media volume (redeploy,
+    # volume loss) still reads "ok" there. Treating that as working would turn
+    # the protection/dedupe below into a permanent broken image, so an upload
+    # stays the way to heal it.
+    return images_ok(item) and default_storage.exists(item.image.name)
+
+
 def _shared_image_protected(item: FoodItem) -> bool:
     # The shared catalog is visible to everyone and only promotion may change
     # shared data (KAN-154/KAN-32), so an upload can only give a shared food
     # its first image or repair a broken one.
-    return item.owner_id is None and images_ok(item)
+    return item.owner_id is None and _has_working_image(item)
 
 
 def _keeps_current_image(item: FoodItem, incoming_sig: str | None) -> bool:
     return _shared_image_protected(item) or (
-        images_ok(item) and incoming_sig == item.image_signature
+        incoming_sig == item.image_signature and _has_working_image(item)
     )
 
 
@@ -308,7 +316,12 @@ class FoodImageUploadView(APIView):
             # upload may have given a shared food its image (or stored the
             # same signature), or the food may have been deleted.
             item = _find_uploadable_food(request, food_item_id, lock=True)
-            if item is None or _keeps_current_image(item, incoming_sig):
+            if item is None:
+                return None, False
+            # A row whose file was lost can point at the very name the storage
+            # just handed back for our new file; that file is ours, not a
+            # working image the row already had.
+            if item.image.name != new_name and _keeps_current_image(item, incoming_sig):
                 return item, False
             old_name = item.image.name if item.image else None
             item.image.name = new_name
