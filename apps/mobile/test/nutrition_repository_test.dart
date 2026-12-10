@@ -1180,6 +1180,32 @@ void main() {
       expect(store.entries[entry.uuid]!.quantityG, edited);
     });
 
+    test(
+      'an undo of a legacy over-precise entry restores it rounded',
+      () async {
+        // A row logged before rounding existed (KAN-39 undo of its delete):
+        // the restored row and its queued re-create carry the server precision.
+        api.offline = true;
+        final legacy = NutritionEntry(
+          id: 0,
+          uuid: 'legacy-1',
+          mealType: 'lunch',
+          consumedAt: DateTime(today.year, today.month, today.day, 13).toUtc(),
+          quantityG: 86.4751,
+          kcal: 129.71,
+          foodItem: makeTestFood(backendId: 7),
+        );
+
+        await repo.restoreEntry(legacy);
+
+        final stored = store.entries['legacy-1']!;
+        expect(stored.quantityG, 86.48);
+        expect(stored.kcal, closeTo(86.48 * 150 / 100, 1e-9));
+        expect(store.outbox.single.kind, 'create');
+        expect(store.outbox.single.payload['quantity_g'], 86.48);
+      },
+    );
+
     // Online, the create replays inside createEntry's own push. 404 pins the
     // groomed rule (AC4): every 4xx but 401/403/408/429 is definitive.
     for (final status in [400, 404]) {

@@ -275,9 +275,20 @@ class NutritionRepository {
       );
     }
     final nowUtc = _now();
+    // Same server precision as createEntry: a row logged before rounding
+    // existed can carry more decimals. kcal is recomputed only when the grams
+    // actually moved, so a server-synced entry keeps the server's own kcal.
+    final grams = roundQuantityG(entry.quantityG);
     await _store.inTransaction((txn) async {
       await txn.upsertEntry(
-        _toStoredEntry(entry).copyWith(updatedAt: nowUtc, pending: true),
+        _toStoredEntry(entry).copyWith(
+          quantityG: grams,
+          kcal: grams == entry.quantityG
+              ? null
+              : _kcalFor(entry.foodItem, grams),
+          updatedAt: nowUtc,
+          pending: true,
+        ),
       );
       await txn.enqueueOp(
         kind: OutboxOp.create,
@@ -285,7 +296,7 @@ class NutritionRepository {
         payload: {
           'food_item_id': backendId,
           'meal_type': entry.mealType,
-          'quantity_g': entry.quantityG,
+          'quantity_g': grams,
           'consumed_at': entry.consumedAt.toUtc().toIso8601String(),
           'client_updated_at': nowUtc.toIso8601String(),
         },
