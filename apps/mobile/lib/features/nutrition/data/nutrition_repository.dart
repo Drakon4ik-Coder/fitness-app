@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import '../../../core/app_log.dart';
 import 'api_exceptions.dart';
 import 'food_models.dart';
 import 'nutrition_api_service.dart';
@@ -132,12 +133,15 @@ class NutritionRepository {
     }
     final uuid = generateClientUuid();
     final nowUtc = _now();
+    // Rounded before anything is stored, so the row, the queued op and what
+    // the server keeps are the same grams (and kcal) from the start.
+    final grams = roundQuantityG(quantityG);
     final stored = StoredEntry(
       uuid: uuid,
       mealType: mealType,
       consumedAt: consumedAt.toUtc(),
-      quantityG: quantityG,
-      kcal: _kcalFor(food, quantityG),
+      quantityG: grams,
+      kcal: _kcalFor(food, grams),
       food: food,
       updatedAt: nowUtc,
       pending: true,
@@ -153,7 +157,7 @@ class NutritionRepository {
         payload: {
           'food_item_id': backendId,
           'meal_type': mealType,
-          'quantity_g': quantityG,
+          'quantity_g': grams,
           'consumed_at': consumedAt.toUtc().toIso8601String(),
           // The create's LWW mutation time (KAN-28). Without it the server
           // stamps the replay's arrival time, which out-ranks — and silently
@@ -185,14 +189,15 @@ class NutritionRepository {
       );
     }
     final nowUtc = _now();
+    final grams = quantityG == null ? null : roundQuantityG(quantityG);
     // The read joins the transaction too, so a delta merge can't land
     // between reading the row and writing the edit over it.
     await _store.inTransaction((txn) async {
       final current = await txn.readEntry(uuid) ?? _toStoredEntry(entry);
       final updated = current.copyWith(
-        quantityG: quantityG,
+        quantityG: grams,
         mealType: mealType,
-        kcal: quantityG == null ? null : _kcalFor(current.food, quantityG),
+        kcal: grams == null ? null : _kcalFor(current.food, grams),
         updatedAt: nowUtc,
         pending: true,
       );
@@ -201,7 +206,7 @@ class NutritionRepository {
         kind: OutboxOp.update,
         entryUuid: uuid,
         payload: {
-          if (quantityG != null) 'quantity_g': quantityG,
+          if (grams != null) 'quantity_g': grams,
           if (mealType != null) 'meal_type': mealType,
         },
         queuedAt: nowUtc,
@@ -222,7 +227,16 @@ class NutritionRepository {
     }
     final nowUtc = _now();
     final purged = await _store.inTransaction((txn) async {
-      final current = await txn.readEntry(uuid) ?? _toStoredEntry(entry);
+      final local = await txn.readEntry(uuid);
+      if (local == null && entry.id == 0) {
+        // No row and no server id: the entry was already purged everywhere —
+        // a create the server definitively rejected (createEntry still hands
+        // back its optimistic copy), or an earlier never-synced cancel. The
+        // server never had it, so a tombstone would only queue a delete that
+        // can never succeed and hold the pending count up until it 404s.
+        return true;
+      }
+      final current = local ?? _toStoredEntry(entry);
       final neverSynced = current.serverId == null && await txn.hasOpsFor(uuid);
       if (neverSynced) {
         // The create is still queued — cancel the whole life of the entry.
@@ -270,9 +284,20 @@ class NutritionRepository {
       );
     }
     final nowUtc = _now();
+    // Same server precision as createEntry: a row logged before rounding
+    // existed can carry more decimals. kcal is recomputed only when the grams
+    // actually moved, so a server-synced entry keeps the server's own kcal.
+    final grams = roundQuantityG(entry.quantityG);
     await _store.inTransaction((txn) async {
       await txn.upsertEntry(
-        _toStoredEntry(entry).copyWith(updatedAt: nowUtc, pending: true),
+        _toStoredEntry(entry).copyWith(
+          quantityG: grams,
+          kcal: grams == entry.quantityG
+              ? null
+              : _kcalFor(entry.foodItem, grams),
+          updatedAt: nowUtc,
+          pending: true,
+        ),
       );
       await txn.enqueueOp(
         kind: OutboxOp.create,
@@ -280,7 +305,7 @@ class NutritionRepository {
         payload: {
           'food_item_id': backendId,
           'meal_type': entry.mealType,
-          'quantity_g': entry.quantityG,
+          'quantity_g': grams,
           'consumed_at': entry.consumedAt.toUtc().toIso8601String(),
           'client_updated_at': nowUtc.toIso8601String(),
         },
@@ -306,12 +331,29 @@ class NutritionRepository {
 
   // --- outbox replay ---
 
-  /// Replays queued offline writes in order. Stops (keeping the remaining
-  /// queue) on connectivity failures; drops ops the server has definitively
-  /// rejected (4xx) — the next delta pull restores the server's truth locally.
-  /// Throws nothing except unauthorized, which callers turn into a logout.
+  /// Replays queued offline writes in order. Only a definitive server
+  /// rejection (see [_isDefinitiveRejection]) drops anything, and replay
+  /// then moves on to the next op: a rejected create purges the local row
+  /// and every op queued for its uuid (the server never had the entry); a
+  /// rejected update or delete drops just that op, and the local row keeps
+  /// its never-accepted values while losing its pending flag once no ops
+  /// remain — a rejection doesn't change the server row, so no delta pull
+  /// brings the server's state back (reconciling that is KAN-177). Any other
+  /// failure (offline, 5xx, 408, 429, 403 policy re-consent, a status-less
+  /// error) stops the replay and keeps that op and every op behind it for the
+  /// next refresh or write, exactly as when offline. Throws nothing except
+  /// unauthorized, which callers turn into a logout.
   Future<void> pushOutbox() async {
+    // Uuids purged by a rejected create during this pass. The loop walks a
+    // snapshot taken before it started, so ops queued behind that create
+    // (edits, deletes) are still in it even though the purge removed them
+    // from the store. They belong to an entry the server refused, so sending
+    // them can only fail (or touch a KAN-39 tombstone) for nothing.
+    final purged = <String>{};
     for (final op in await _store.readOutbox()) {
+      if (purged.contains(op.entryUuid)) {
+        continue;
+      }
       try {
         await _replayOp(op);
       } on ApiException catch (error) {
@@ -321,14 +363,63 @@ class NutritionRepository {
         if (error.isUnauthorized) {
           rethrow;
         }
-        // Server verdict: replaying again can't succeed. Drop the op and let
-        // delta sync converge this entry back to the server state.
+        if (!_isDefinitiveRejection(error)) {
+          // Stop rather than skip ahead: later ops may depend on this one (an
+          // edit queued behind its create). No backoff here — the retry is
+          // paced by the user's next refresh or write. Log the error only;
+          // the op payload is health data.
+          logError('Outbox replay deferred', error, StackTrace.current);
+          return;
+        }
+        if (op.kind == OutboxOp.create) {
+          await _purgeRejectedCreate(op, error);
+          purged.add(op.entryUuid);
+          continue;
+        }
+        // Server verdict: replaying again can't succeed. Drop the op; the
+        // row keeps the rejected local values, shown as synced once nothing
+        // else is queued, until KAN-177 reconciles it with the server.
         await _store.inTransaction((txn) async {
           await txn.removeOp(op.id);
           await _markPendingFromOutbox(txn, op.entryUuid);
         });
       }
     }
+  }
+
+  /// The server definitively refused to create [op]'s entry, so it exists
+  /// nowhere but on this device. Purging matches the server's truth: kept,
+  /// the row would lose its pending flag once its ops drained and show as a
+  /// synced meal that no other device or backup has (KAN-148). This is not a
+  /// tombstone and queues nothing — there is nothing server-side to delete;
+  /// on a KAN-39 undo re-create the server already holds the tombstone.
+  Future<void> _purgeRejectedCreate(OutboxOp op, ApiException error) async {
+    // Ops and row go together, as in [deleteEntry]'s never-synced path: a
+    // crash between the two would strand a pending row with no op behind it,
+    // or replay edits for an entry the server never accepted.
+    await _store.inTransaction((txn) async {
+      await txn.removeOpsFor(op.entryUuid);
+      await txn.purgeEntry(op.entryUuid);
+    });
+    // The error only: the op payload is health data.
+    logError('Outbox create rejected', error, StackTrace.current);
+  }
+
+  /// Whether [error] is a verdict on the op itself, so replaying it can never
+  /// succeed. Dropping is irreversible, so anything that may pass on a later
+  /// try keeps the queue: 5xx, 408 and 429 are transient; 403 on these
+  /// endpoints means "re-accept the updated policy" (the app syncs before its
+  /// consent gate shows, so dropping would wipe the queue on a policy bump);
+  /// and a status-less error can be a parse failure after the server already
+  /// accepted the write, which is safe to retry because replay is idempotent
+  /// on the client uuid. 401 is listed for completeness — [pushOutbox]
+  /// rethrows it before asking.
+  static bool _isDefinitiveRejection(ApiException error) {
+    final status = error.statusCode;
+    return status != null &&
+        status >= 400 &&
+        status < 500 &&
+        !const {401, 403, 408, 429}.contains(status);
   }
 
   Future<void> _tryPushOutbox() async {

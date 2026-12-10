@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:fitness_app/core/app_log.dart';
 import 'package:fitness_app/features/nutrition/data/api_exceptions.dart';
 import 'package:fitness_app/features/nutrition/data/nutrition_api_service.dart';
 import 'package:fitness_app/features/nutrition/data/nutrition_repository.dart';
@@ -23,6 +24,11 @@ class _FakeNutritionApi implements NutritionApiService {
   /// Fails updates as network errors while reads still work, so a queued
   /// edit stays in the outbox through a refresh's delta pull.
   bool updatesUnreachable = false;
+
+  /// Scripted server responses keyed like [_checkOnline]'s `what` ('create',
+  /// 'update', 'delete', ...): the call throws the mapped [ApiException] until
+  /// the key is removed.
+  final Map<String, ApiException> failures = {};
   int _nextServerId = 100;
 
   /// Server-side entries by uuid; value null means tombstone.
@@ -52,6 +58,10 @@ class _FakeNutritionApi implements NutritionApiService {
   void _checkOnline(String what) {
     if (offline) {
       throw ApiException('offline: $what', isNetworkError: true);
+    }
+    final failure = failures[what];
+    if (failure != null) {
+      throw failure;
     }
   }
 
@@ -809,6 +819,462 @@ void main() {
       expect(store.cursor, isNull);
       expect(store.dayPayloads, isEmpty);
     });
+  });
+
+  group('transient server errors keep the queue (KAN-148)', () {
+    late List<String> logged;
+
+    setUp(() {
+      logged = [];
+      appErrorLogger = (context, error, stackTrace) => logged.add(context);
+    });
+    tearDown(() => appErrorLogger = null);
+
+    Future<NutritionEntry> logLunch({int backendId = 7}) => repo.createEntry(
+      food: makeTestFood(backendId: backendId),
+      mealType: 'lunch',
+      quantityG: 200,
+      consumedAt: DateTime(today.year, today.month, today.day, 13),
+    );
+
+    for (final status in [500, 502, 503, 504, 408, 429, 403]) {
+      test('a create that gets $status stays queued, then replays', () async {
+        await seedToday();
+        api.failures['create'] = ApiException(
+          'Server said $status.',
+          statusCode: status,
+        );
+        final entry = await logLunch();
+        final uuid = entry.uuid!;
+
+        logged.clear();
+        await repo.pushOutbox();
+        expect(logged, ['Outbox replay deferred']);
+        // The refresh still converges; the kept op just rides along.
+        await repo.refreshDay(today);
+
+        expect(store.outbox.single.kind, 'create');
+        expect(store.outbox.single.entryUuid, uuid);
+        expect(store.entries[uuid]!.pending, isTrue);
+        expect(store.entries[uuid]!.serverId, isNull);
+        expect(api.createUuids, isEmpty);
+
+        // Server recovers: the next replay lands the kept create.
+        api.failures.remove('create');
+        await repo.pushOutbox();
+
+        expect(store.outbox, isEmpty);
+        expect(api.createUuids, [uuid]);
+        expect(store.entries[uuid]!.pending, isFalse);
+        expect(store.entries[uuid]!.serverId, isNotNull);
+        expect(store.entries[uuid]!.serverId, isNot(0));
+      });
+    }
+
+    test('an update that gets 429 stays queued too', () async {
+      await seedToday();
+      final entry = await logLunch(); // synced online
+      final uuid = entry.uuid!;
+      api.failures['update'] = ApiException(
+        'Too many requests.',
+        statusCode: 429,
+      );
+
+      await repo.updateEntry(entry, quantityG: 250);
+      await repo.refreshDay(today);
+
+      expect(store.outbox.single.kind, 'update');
+      expect(store.entries[uuid]!.pending, isTrue);
+      expect(store.entries[uuid]!.quantityG, 250);
+      expect(api.serverEntries[uuid]!.quantityG, 200);
+
+      api.failures.remove('update');
+      await repo.pushOutbox();
+
+      expect(store.outbox, isEmpty);
+      expect(store.entries[uuid]!.pending, isFalse);
+      expect(api.serverEntries[uuid]!.quantityG, 250);
+    });
+
+    test('a blocked op holds back every op behind it, in order', () async {
+      await seedToday();
+      final synced = await logLunch();
+      api.failures['create'] = ApiException(
+        'Service unavailable.',
+        statusCode: 503,
+      );
+      final blocked = await logLunch(backendId: 8);
+      await repo.updateEntry(synced, quantityG: 250);
+
+      await repo.pushOutbox();
+
+      expect(store.outbox.map((op) => (op.kind, op.entryUuid)), [
+        ('create', blocked.uuid),
+        ('update', synced.uuid),
+      ]);
+      expect(api.updateCalls, 0); // never skipped past the blocked create
+      expect(store.entries[blocked.uuid]!.pending, isTrue);
+      expect(store.entries[synced.uuid]!.pending, isTrue);
+
+      api.failures.remove('create');
+      await repo.pushOutbox();
+
+      expect(store.outbox, isEmpty);
+      expect(api.createUuids, [synced.uuid, blocked.uuid]);
+      expect(api.updateCalls, 1);
+      expect(api.serverEntries[synced.uuid]!.quantityG, 250);
+    });
+
+    test('a status-less, non-network error keeps the op', () async {
+      await seedToday();
+      // E.g. the response failed to parse after the server took the write.
+      api.failures['create'] = ApiException('Unable to log food.');
+      final entry = await logLunch();
+
+      logged.clear();
+      await repo.pushOutbox();
+
+      expect(logged, ['Outbox replay deferred']);
+      expect(store.outbox.single.entryUuid, entry.uuid);
+      expect(store.entries[entry.uuid]!.pending, isTrue);
+    });
+
+    test('401 still rethrows from pushOutbox and keeps the op', () async {
+      api.failures['create'] = ApiException(
+        'Session expired.',
+        statusCode: 401,
+      );
+      final entry = await logLunch(); // the optimistic write swallows it
+
+      await expectLater(
+        repo.pushOutbox(),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => e.isUnauthorized,
+            'isUnauthorized',
+            isTrue,
+          ),
+        ),
+      );
+      expect(store.outbox.single.entryUuid, entry.uuid);
+      expect(store.entries[entry.uuid]!.pending, isTrue);
+      expect(logged, isEmpty);
+    });
+
+    for (final status in [400, 409, 422]) {
+      test('a definitive $status is still dropped', () async {
+        await seedToday();
+        final entry = await logLunch();
+        api.failures['update'] = ApiException('Rejected.', statusCode: status);
+
+        await repo.updateEntry(entry, quantityG: 250);
+
+        expect(store.outbox, isEmpty);
+        expect(store.entries[entry.uuid]!.pending, isFalse);
+        expect(logged, isEmpty);
+      });
+    }
+  });
+
+  group('a definitively rejected create is purged (KAN-148)', () {
+    late List<String> logged;
+
+    setUp(() {
+      logged = [];
+      appErrorLogger = (context, error, stackTrace) => logged.add(context);
+    });
+    tearDown(() => appErrorLogger = null);
+
+    Future<NutritionEntry> logLunch({int backendId = 7}) => repo.createEntry(
+      food: makeTestFood(backendId: backendId),
+      mealType: 'lunch',
+      quantityG: 200,
+      consumedAt: DateTime(today.year, today.month, today.day, 13),
+    );
+
+    void rejectCreates() =>
+        api.failures['create'] = ApiException('Rejected.', statusCode: 400);
+
+    test('the row, its ops and the meal in the day are gone', () async {
+      await seedToday();
+      api.offline = true;
+      final entry = await logLunch();
+      final uuid = entry.uuid!;
+
+      api.offline = false;
+      rejectCreates();
+      await repo.pushOutbox();
+
+      expect(store.entries.containsKey(uuid), isFalse);
+      expect(store.outbox.where((op) => op.entryUuid == uuid), isEmpty);
+      final day = await repo.readCachedDay(today);
+      expect(day!.meals.values.expand((meals) => meals), isEmpty);
+      expect(api.createUuids, isEmpty);
+      expect(logged, ['Outbox create rejected']);
+    });
+
+    test('an edit queued behind the rejected create is never sent', () async {
+      await seedToday();
+      api.offline = true;
+      final entry = await logLunch();
+      final uuid = entry.uuid!;
+      final day = await repo.readCachedDay(today);
+      await repo.updateEntry(day!.meals['lunch']!.single, quantityG: 250);
+      expect(store.outbox.map((op) => op.kind), ['create', 'update']);
+
+      api.offline = false;
+      rejectCreates();
+      await repo.pushOutbox();
+
+      expect(store.outbox, isEmpty);
+      expect(store.entries.containsKey(uuid), isFalse);
+      expect(api.updateCalls, 0);
+      expect(logged, ['Outbox create rejected']);
+    });
+
+    test(
+      'ops for other entries are untouched and replay in the same pass',
+      () async {
+        await seedToday();
+        final before = await logLunch(); // synced online
+        final after = await logLunch(backendId: 8); // synced online
+        api.offline = true;
+        await repo.updateEntry(before, quantityG: 250);
+        final rejected = await logLunch(backendId: 9);
+        final day = await repo.readCachedDay(today);
+        final rejectedEntry = day!.meals['lunch']!.firstWhere(
+          (e) => e.uuid == rejected.uuid,
+        );
+        await repo.updateEntry(rejectedEntry, quantityG: 50);
+        await repo.updateEntry(after, quantityG: 300);
+        expect(store.outbox.map((op) => (op.kind, op.entryUuid)), [
+          ('update', before.uuid),
+          ('create', rejected.uuid),
+          ('update', rejected.uuid),
+          ('update', after.uuid),
+        ]);
+
+        api.offline = false;
+        rejectCreates();
+        await repo.pushOutbox();
+
+        expect(store.outbox, isEmpty);
+        expect(store.entries.containsKey(rejected.uuid), isFalse);
+        expect(api.updateCalls, 2); // the rejected entry's edit was skipped
+        expect(api.serverEntries[before.uuid]!.quantityG, 250);
+        expect(api.serverEntries[after.uuid]!.quantityG, 300);
+        expect(store.entries[before.uuid]!.pending, isFalse);
+        expect(store.entries[after.uuid]!.pending, isFalse);
+        expect(store.entries[after.uuid]!.quantityG, 300);
+      },
+    );
+
+    test('a rejected undo re-create (KAN-39) purges the row too', () async {
+      // The row carries a server id, but the server holds a tombstone for
+      // the uuid and refused to resurrect it: purging matches that truth.
+      await seedToday();
+      final uuid = 'restored-1';
+      store.entries[uuid] = makeStoredEntry(uuid: uuid, serverId: 502);
+      api.serverEntries[uuid] = _serverEntry(uuid: uuid, id: 502);
+      final entry = NutritionEntry(
+        id: 502,
+        uuid: uuid,
+        mealType: 'breakfast',
+        consumedAt: store.entries[uuid]!.consumedAt,
+        quantityG: 100,
+        kcal: 150,
+        foodItem: makeTestFood(backendId: 7),
+      );
+      api.offline = true;
+      await repo.deleteEntry(entry);
+      await repo.restoreEntry(entry);
+      expect(store.entries[uuid]!.serverId, 502);
+      expect(store.outbox.map((op) => op.kind), ['delete', 'create']);
+
+      api.offline = false;
+      rejectCreates();
+      await repo.refreshDay(today);
+
+      expect(api.deleteCalls, 1);
+      expect(api.serverEntries[uuid], isNull); // tombstone stands
+      expect(store.entries.containsKey(uuid), isFalse);
+      expect(store.outbox, isEmpty);
+      final day = await repo.readCachedDay(today);
+      expect(day!.meals['breakfast'], isEmpty);
+      expect(logged, ['Outbox create rejected']);
+    });
+
+    test('a rejected update still keeps the row, no longer pending', () async {
+      await seedToday();
+      final uuid = 'rejected-edit';
+      store.entries[uuid] = makeStoredEntry(
+        uuid: uuid,
+        serverId: 700,
+        pending: true,
+      );
+      // No matching server entry → the fake responds 404 to the update.
+      await store.enqueueOp(
+        kind: 'update',
+        entryUuid: uuid,
+        payload: {'quantity_g': 50},
+        queuedAt: DateTime.now().toUtc(),
+      );
+
+      await repo.pushOutbox();
+
+      expect(store.outbox, isEmpty);
+      expect(store.entries[uuid], isNotNull);
+      expect(store.entries[uuid]!.pending, isFalse);
+      expect(logged, isEmpty);
+    });
+
+    test('a rejected delete still keeps the tombstoned row', () async {
+      await seedToday();
+      final synced = await logLunch(); // synced online
+      api.failures['delete'] = ApiException('Rejected.', statusCode: 400);
+
+      await repo.deleteEntry(synced);
+
+      expect(store.outbox, isEmpty);
+      expect(store.entries[synced.uuid]!.deleted, isTrue);
+      expect(store.entries[synced.uuid]!.pending, isFalse);
+      expect(logged, isEmpty);
+    });
+
+    test(
+      'deleting the entry a rejected create returned leaves nothing',
+      () async {
+        // The today page's copy undo deletes every entry the copy returned,
+        // including one whose create was rejected (and purged) in createEntry's
+        // own push: it must not leave an orphan tombstone or a doomed delete.
+        await seedToday();
+        rejectCreates();
+        final returned = await logLunch();
+        expect(returned.id, 0);
+        final uuid = returned.uuid!;
+
+        expect(await repo.deleteEntry(returned), isTrue);
+
+        expect(store.entries.containsKey(uuid), isFalse);
+        expect(store.outbox, isEmpty);
+        expect(api.deleteCalls, 0);
+        expect(await repo.pendingSyncCount(), 0);
+      },
+    );
+
+    test('an entry with a server id but no row is still deleted', () async {
+      // Only a server-less entry counts as already gone: one the server holds
+      // is tombstoned and its delete replayed even with no local row (KAN-28).
+      await seedToday();
+      final uuid = 'server-only';
+      api.serverEntries[uuid] = _serverEntry(uuid: uuid, id: 502);
+      final entry = NutritionEntry(
+        id: 502,
+        uuid: uuid,
+        mealType: 'lunch',
+        consumedAt: DateTime(today.year, today.month, today.day, 13).toUtc(),
+        quantityG: 100,
+        kcal: 150,
+        foodItem: makeTestFood(backendId: 7),
+      );
+      expect(store.entries.containsKey(uuid), isFalse);
+
+      api.offline = true;
+      expect(await repo.deleteEntry(entry), isTrue);
+      expect(store.entries[uuid]!.deleted, isTrue);
+      expect(store.outbox.map((op) => (op.kind, op.entryUuid)), [
+        ('delete', uuid),
+      ]);
+
+      api.offline = false;
+      await repo.pushOutbox();
+
+      expect(api.deleteCalls, 1);
+      expect(api.serverEntries[uuid], isNull); // tombstoned server-side
+      expect(store.outbox, isEmpty);
+    });
+
+    test('pendingSyncCount drops to 0 once the create is purged', () async {
+      await seedToday();
+      api.offline = true;
+      await logLunch();
+      expect(await repo.pendingSyncCount(), 1);
+
+      api.offline = false;
+      rejectCreates();
+      await repo.pushOutbox();
+
+      expect(await repo.pendingSyncCount(), 0);
+    });
+
+    test('device-computed grams are stored at the server precision', () async {
+      // 115.3 g typed in raw mode → 86.475 g cooked-equivalent: the row, the
+      // queued op and the server must all hold the same 2-decimal value.
+      api.offline = true;
+      final entry = await repo.createEntry(
+        food: makeTestFood(backendId: 7),
+        mealType: 'lunch',
+        quantityG: 115.3 * 0.75,
+        consumedAt: DateTime(today.year, today.month, today.day, 13),
+      );
+      final stored = store.entries[entry.uuid]!.quantityG;
+      expect(stored, closeTo(86.475, 0.006));
+      expect(stored, double.parse(stored.toStringAsFixed(2)));
+      expect(store.outbox.single.payload['quantity_g'], stored);
+
+      await repo.updateEntry(entry, quantityG: 3 * 33.333);
+      final edited = store.entries[entry.uuid]!.quantityG;
+      expect(edited, double.parse(edited.toStringAsFixed(2)));
+      expect(store.outbox.last.payload['quantity_g'], edited);
+
+      api.offline = false;
+      await repo.pushOutbox();
+      expect(api.serverEntries[entry.uuid]!.quantityG, edited);
+      expect(store.entries[entry.uuid]!.quantityG, edited);
+    });
+
+    test(
+      'an undo of a legacy over-precise entry restores it rounded',
+      () async {
+        // A row logged before rounding existed (KAN-39 undo of its delete):
+        // the restored row and its queued re-create carry the server precision.
+        api.offline = true;
+        final legacy = NutritionEntry(
+          id: 0,
+          uuid: 'legacy-1',
+          mealType: 'lunch',
+          consumedAt: DateTime(today.year, today.month, today.day, 13).toUtc(),
+          quantityG: 86.4751,
+          kcal: 129.71,
+          foodItem: makeTestFood(backendId: 7),
+        );
+
+        await repo.restoreEntry(legacy);
+
+        final stored = store.entries['legacy-1']!;
+        expect(stored.quantityG, 86.48);
+        expect(stored.kcal, closeTo(86.48 * 150 / 100, 1e-9));
+        expect(store.outbox.single.kind, 'create');
+        expect(store.outbox.single.payload['quantity_g'], 86.48);
+      },
+    );
+
+    // Online, the create replays inside createEntry's own push. 404 pins the
+    // groomed rule (AC4): every 4xx but 401/403/408/429 is definitive.
+    for (final status in [400, 404]) {
+      test('an online create rejected with $status leaves no row', () async {
+        await seedToday();
+        api.failures['create'] = ApiException('Nope.', statusCode: status);
+
+        await logLunch();
+
+        expect(store.entries, isEmpty);
+        expect(store.outbox, isEmpty);
+        final day = await repo.readCachedDay(today);
+        expect(day!.meals.values.expand((meals) => meals), isEmpty);
+        expect(logged, ['Outbox create rejected']);
+      });
+    }
   });
 
   // Each test pins behavior a surviving mutant showed no test asserted
