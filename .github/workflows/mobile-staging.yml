@@ -140,33 +140,40 @@ jobs:
             SHA=$INPUT_SHA
           fi
 
+          # Only runs started from develop on a develop commit may become the
+          # baseline or raise the minimum: auto mode diffs develop's contract
+          # against the tag, and staging-render rejects every other ref (it
+          # would do so only after the tag had already moved). Builds of
+          # anything else still reach testers.
+          ON_DEVELOP=false
+          if [ "$GITHUB_REF" = refs/heads/develop ] \
+            && git merge-base --is-ancestor "$SHA" origin/develop; then
+            ON_DEVELOP=true
+          fi
+
           if OWN=$(git rev-parse -q --verify "refs/tags/$OWN_TAG^{commit}"); then
             # A re-run of a run that already uploaded and tagged: rebuild the
             # same commit, or the tag step would refuse a different one.
             SHA=$OWN
             echo "re-run: $OWN_TAG pins $SHA"
-          elif [ "$MODE" = auto ]; then
+          elif [ "$MODE" = auto ] && [ "$ON_DEVELOP" = true ]; then
             # GitHub keeps only the newest *pending* run, and Backend CI runs
             # for successive pushes can finish out of order, so this run may
             # have replaced the dispatch of a newer commit. Build the newest
             # develop commit Backend CI already cleared (its
             # staging-update-trigger job succeeded); it contains this sha.
+            # An API error counts as "not cleared": it can only make the run
+            # build an older (still CI-green) commit, never fail it.
             for C in $(git rev-list --first-parent -n 20 origin/develop ^"$SHA"); do
-              OK=$(gh api "repos/$GH_REPO/commits/$C/check-runs?check_name=staging-update-trigger&filter=latest" \
-                --jq '[.check_runs[] | select(.conclusion == "success")] | length')
-              if [ "$OK" -gt 0 ]; then
+              OK=$(gh api "repos/$GH_REPO/commits/$C/check-runs?check_name=staging-update-trigger&filter=all" \
+                --jq '[.check_runs[] | select(.conclusion == "success")] | length' 2>/dev/null || echo 0)
+              if [ "${OK:-0}" -gt 0 ] 2>/dev/null; then
                 echo "advancing from $SHA to newer CI-green develop commit $C"
                 SHA=$C
                 break
               fi
             done
           fi
-
-          # Builds of other branches still reach testers, but never become
-          # the baseline or raise the minimum: auto mode diffs develop's
-          # contract against the tag, and staging-render is develop-only.
-          ON_DEVELOP=false
-          if git merge-base --is-ancestor "$SHA" origin/develop; then ON_DEVELOP=true; fi
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "on_develop=$ON_DEVELOP" >> "$GITHUB_OUTPUT"
 
@@ -178,6 +185,7 @@ jobs:
           MODE: ${{ inputs.mode }}
           FORCE_UPDATE: ${{ inputs.force_update }}
           OWN_TAG: staging-build-${{ github.run_number }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           case "$MODE" in
@@ -193,8 +201,15 @@ jobs:
             | grep -vxF "$OWN_TAG" || true; } | sort -t- -k3 -n | tail -1)
 
           BREAKING=false
+          STALE=false
           if [ -z "$BASE_TAG" ]; then
             echo "no staging baseline yet"
+          elif [ "${BASE_TAG##*-}" -gt "$RUN_NUMBER" ]; then
+            # A re-run of an older run: its versionCode is below a build
+            # testers may already have, so Android would refuse it as a
+            # downgrade and the raise could never apply anyway.
+            STALE=true
+            echo "::notice::$BASE_TAG is newer than this run ($RUN_NUMBER); nothing to do"
           elif git merge-base --is-ancestor "$SHA" "$BASE_TAG"; then
             # A newer build already contains this commit. Diffing backwards
             # would read that build's additions as removals and force
@@ -224,9 +239,10 @@ jobs:
           RAISE=false
           if [ "$FORCE_UPDATE" = true ] || [ "$BREAKING" = true ]; then RAISE=true; fi
           if [ "$ON_DEVELOP" != true ]; then
-            echo "::notice::$SHA is not on develop: distributing without tagging or raising the minimum"
+            echo "::notice::not a develop run on a develop commit: distributing without tagging or raising the minimum"
             RAISE=false
           fi
+          if [ "$STALE" = true ]; then BUILD=false; RAISE=false; fi
           {
             echo "build=$BUILD"
             echo "raise_min=$RAISE"

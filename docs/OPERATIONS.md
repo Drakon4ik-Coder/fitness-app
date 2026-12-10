@@ -72,7 +72,15 @@ one created. GitHub keeps only the newest *pending* run, so two quick
 breaking merges produce one build (a superseded pending run shows as
 cancelled; re-dispatch a manual run if that happened to yours). The
 detect job's summary shows the plan (baseline, breaking, build, raise) and
-the job that raises the minimum writes its outcome there too. The flow, and why prod is left alone, is in `docs/RELEASE.md`
+the job that raises the minimum writes its outcome there too.
+
+If a staging run fails (Firebase or Render hiccup), fix the cause and use
+**Re-run failed jobs**: it reuses the plan, so nothing is rebuilt and the
+minimum is never lowered. **Re-run all jobs** also works but uploads the
+APK again (testers get a second email), and a re-run of a run older than
+the newest `staging-build-N` tag does nothing. A failed run is not retried
+by the next push unless that push changes the contract again, so don't
+leave one red. The flow, and why prod is left alone, is in `docs/RELEASE.md`
 → "Forced update / deprecation window".
 
 ### One-time setup

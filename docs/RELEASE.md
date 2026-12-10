@@ -101,10 +101,11 @@ number, tags the commit `staging-build-N`, then raises the staging
 backend's `MIN_SUPPORTED_APP_BUILD` to N (never lowers it) and redeploys
 staging, so older staging installs hit the update dialog. A manual run
 with **force update** ticked does the same for breaks oasdiff can't see
-(same schema, changed meaning). A manual run without it always distributes
-and tags, and raises the minimum only if its contract is breaking against
-the newest tag (once its tag replaces that baseline, no later run could see
-the break). On staging builds the dialog opens the
+(same schema, changed meaning). A manual run without it always distributes;
+started from `develop` it also tags, and raises the minimum only if its
+contract is breaking against the newest tag (once its tag replaces that
+baseline, no later run could see the break). Runs started from any other
+branch distribute only: no tag, no raise. On staging builds the dialog opens the
 Firebase App Distribution invite link baked in at build time
 (`STAGING_UPDATE_URL`); without a valid link it shows no button and tells
 testers to open the Firebase App Tester app or their latest invite email.

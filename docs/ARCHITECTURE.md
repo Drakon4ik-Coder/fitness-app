@@ -19,7 +19,8 @@ fitness-app/
 ├── ops/
 │   └── db-backup/      # Nightly pg_dump→rclone sidecar for prod (docs/OPERATIONS.md)
 ├── .github/workflows/  # backend.yml (Backend CI; its staging-update-trigger job auto-dispatches
-│                       # mobile-staging.yml when a develop push changes the contract),
+│                       # mobile-staging.yml when the contract changed since the last
+│                       # develop commit it cleared),
 │                       # mobile.yml, mobile-release.yml,
 │                       # mobile-staging.yml (Mobile Staging Distribution: manual, or
 │                       # auto-dispatched by Backend CI on breaking contract changes;
