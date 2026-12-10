@@ -1153,6 +1153,23 @@ void main() {
 
       expect(await repo.pendingSyncCount(), 0);
     });
+
+    // Online, the create replays inside createEntry's own push. 404 pins the
+    // groomed rule (AC4): every 4xx but 401/403/408/429 is definitive.
+    for (final status in [400, 404]) {
+      test('an online create rejected with $status leaves no row', () async {
+        await seedToday();
+        api.failures['create'] = ApiException('Nope.', statusCode: status);
+
+        await logLunch();
+
+        expect(store.entries, isEmpty);
+        expect(store.outbox, isEmpty);
+        final day = await repo.readCachedDay(today);
+        expect(day!.meals.values.expand((meals) => meals), isEmpty);
+        expect(logged, ['Outbox create rejected']);
+      });
+    }
   });
 
   // Each test pins behavior a surviving mutant showed no test asserted

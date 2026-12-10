@@ -311,8 +311,10 @@ class NutritionRepository {
   /// rejection (see [_isDefinitiveRejection]) drops anything, and replay
   /// then moves on to the next op: a rejected create purges the local row
   /// and every op queued for its uuid (the server never had the entry); a
-  /// rejected update or delete drops just that op, and the next delta pull
-  /// restores the server's truth locally. Any other failure (offline, 5xx,
+  /// rejected update or delete drops just that op and leaves the local row as
+  /// it is — a rejection doesn't change the server row, so no delta pull
+  /// brings its state back (reconciling that is KAN-177). Any other failure
+  /// (offline, 5xx,
   /// 408, 429, 403 policy re-consent, a status-less error) stops the replay
   /// and keeps that op and every op behind it for the next refresh or write,
   /// exactly as when offline. Throws nothing except unauthorized, which
@@ -350,8 +352,8 @@ class NutritionRepository {
           purged.add(op.entryUuid);
           continue;
         }
-        // Server verdict: replaying again can't succeed. Drop the op and let
-        // delta sync converge this entry back to the server state.
+        // Server verdict: replaying again can't succeed. Drop the op; the
+        // local row keeps its unsynced state until KAN-177 reconciles it.
         await _store.inTransaction((txn) async {
           await txn.removeOp(op.id);
           await _markPendingFromOutbox(txn, op.entryUuid);

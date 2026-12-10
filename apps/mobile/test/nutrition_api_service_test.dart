@@ -187,4 +187,49 @@ void main() {
       ),
     );
   });
+
+  test('quantity_g goes out with at most 2 decimals (KAN-148)', () async {
+    // The server's 2-decimal Decimal field 400s anything finer, and a 400 on
+    // a queued create purges the local row: device-computed grams (raw-weight
+    // yield, piece counts) must be rounded before they leave.
+    final sent = <Object?>[];
+    final dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          sent.add((options.data as Map)['quantity_g']);
+          handler.resolve(
+            Response(
+              requestOptions: options,
+              statusCode: 200,
+              data: {
+                'id': 1,
+                'meal_type': 'lunch',
+                'consumed_at': '2024-06-01T11:30:00Z',
+                'quantity_g': 1,
+                'kcal': 2,
+                'food_item': {'id': 7, 'name': 'F', 'kcal_100g': 200},
+              },
+            ),
+          );
+        },
+      ),
+    );
+    final service = NutritionApiService(accessToken: 'token', dio: dio);
+
+    await service.createEntry(
+      foodItemId: 7,
+      mealType: 'lunch',
+      quantityG: 115.3 * 0.75, // 86.475 g: 115.3 g typed in raw mode
+    );
+    await service.updateEntry(entryUuid: 'u', quantityG: 3 * 33.333);
+    await service.updateEntry(entryUuid: 'u', quantityG: 250);
+
+    expect(sent[0], closeTo(86.475, 0.006));
+    expect(sent[1], closeTo(99.999, 0.006));
+    expect(sent[2], 250);
+    for (final value in sent.cast<double>()) {
+      expect(value.toString().split('.').last.length, lessThanOrEqualTo(2));
+    }
+  });
 }
