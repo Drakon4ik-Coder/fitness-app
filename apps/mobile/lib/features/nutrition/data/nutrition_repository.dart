@@ -133,12 +133,15 @@ class NutritionRepository {
     }
     final uuid = generateClientUuid();
     final nowUtc = _now();
+    // Rounded before anything is stored, so the row, the queued op and what
+    // the server keeps are the same grams (and kcal) from the start.
+    final grams = roundQuantityG(quantityG);
     final stored = StoredEntry(
       uuid: uuid,
       mealType: mealType,
       consumedAt: consumedAt.toUtc(),
-      quantityG: quantityG,
-      kcal: _kcalFor(food, quantityG),
+      quantityG: grams,
+      kcal: _kcalFor(food, grams),
       food: food,
       updatedAt: nowUtc,
       pending: true,
@@ -154,7 +157,7 @@ class NutritionRepository {
         payload: {
           'food_item_id': backendId,
           'meal_type': mealType,
-          'quantity_g': quantityG,
+          'quantity_g': grams,
           'consumed_at': consumedAt.toUtc().toIso8601String(),
           // The create's LWW mutation time (KAN-28). Without it the server
           // stamps the replay's arrival time, which out-ranks — and silently
@@ -186,14 +189,15 @@ class NutritionRepository {
       );
     }
     final nowUtc = _now();
+    final grams = quantityG == null ? null : roundQuantityG(quantityG);
     // The read joins the transaction too, so a delta merge can't land
     // between reading the row and writing the edit over it.
     await _store.inTransaction((txn) async {
       final current = await txn.readEntry(uuid) ?? _toStoredEntry(entry);
       final updated = current.copyWith(
-        quantityG: quantityG,
+        quantityG: grams,
         mealType: mealType,
-        kcal: quantityG == null ? null : _kcalFor(current.food, quantityG),
+        kcal: grams == null ? null : _kcalFor(current.food, grams),
         updatedAt: nowUtc,
         pending: true,
       );
@@ -202,7 +206,7 @@ class NutritionRepository {
         kind: OutboxOp.update,
         entryUuid: uuid,
         payload: {
-          if (quantityG != null) 'quantity_g': quantityG,
+          if (grams != null) 'quantity_g': grams,
           if (mealType != null) 'meal_type': mealType,
         },
         queuedAt: nowUtc,

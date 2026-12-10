@@ -1154,6 +1154,32 @@ void main() {
       expect(await repo.pendingSyncCount(), 0);
     });
 
+    test('device-computed grams are stored at the server precision', () async {
+      // 115.3 g typed in raw mode → 86.475 g cooked-equivalent: the row, the
+      // queued op and the server must all hold the same 2-decimal value.
+      api.offline = true;
+      final entry = await repo.createEntry(
+        food: makeTestFood(backendId: 7),
+        mealType: 'lunch',
+        quantityG: 115.3 * 0.75,
+        consumedAt: DateTime(today.year, today.month, today.day, 13),
+      );
+      final stored = store.entries[entry.uuid]!.quantityG;
+      expect(stored, closeTo(86.475, 0.006));
+      expect(stored, double.parse(stored.toStringAsFixed(2)));
+      expect(store.outbox.single.payload['quantity_g'], stored);
+
+      await repo.updateEntry(entry, quantityG: 3 * 33.333);
+      final edited = store.entries[entry.uuid]!.quantityG;
+      expect(edited, double.parse(edited.toStringAsFixed(2)));
+      expect(store.outbox.last.payload['quantity_g'], edited);
+
+      api.offline = false;
+      await repo.pushOutbox();
+      expect(api.serverEntries[entry.uuid]!.quantityG, edited);
+      expect(store.entries[entry.uuid]!.quantityG, edited);
+    });
+
     // Online, the create replays inside createEntry's own push. 404 pins the
     // groomed rule (AC4): every 4xx but 401/403/408/429 is definitive.
     for (final status in [400, 404]) {
