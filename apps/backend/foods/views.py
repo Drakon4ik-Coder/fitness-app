@@ -1,5 +1,6 @@
 from django.core.files.base import ContentFile
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from drf_spectacular.utils import (
     OpenApiParameter,
@@ -190,10 +191,30 @@ class FoodImageUploadView(APIView):
     )
     def post(self, request: Request, food_item_id: int) -> Response:
         with transaction.atomic():
-            try:
-                item = FoodItem.objects.select_for_update().get(pk=food_item_id)
-            except FoodItem.DoesNotExist:
+            # Shared catalog rows (owner null) plus the caller's own live
+            # foods only. Missing, foreign and soft-deleted ids all get the
+            # same 404 so sequential ids can't be probed for existence.
+            item = (
+                FoodItem.objects.select_for_update()
+                .filter(
+                    Q(owner__isnull=True) | Q(owner=request.user),
+                    deleted_at__isnull=True,
+                    pk=food_item_id,
+                )
+                .first()
+            )
+            if item is None:
                 return Response({"detail": "Not found."}, status=404)
+
+            # The shared catalog is visible to everyone and only promotion
+            # may change shared data (KAN-154/KAN-32), so an upload can only
+            # give a shared food its first image or repair a broken one. A
+            # 200 with the current state (not an error) because the mobile
+            # upload is best-effort and an error would only add log noise.
+            if item.owner_id is None and images_ok(item):
+                return Response(
+                    FoodItemSerializer(item, context={"request": request}).data
+                )
 
             incoming_sig = (request.data.get("image_signature") or "").strip() or None
 
