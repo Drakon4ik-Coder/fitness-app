@@ -124,8 +124,8 @@ _NOT_FOUND = {
 @pytest.mark.django_db
 @pytest.mark.integration
 def test_foods_check_rejects_custom_source() -> None:
-    # KAN-150: custom foods are never checkable, so their (source,
-    # external_id) can't be used to look up another user's food id.
+    # KAN-150: /foods/check never accepts source=custom, so it can't turn a
+    # custom external_id into another user's food id.
     client, owner = _check_client("check-custom-owner@example.com")
     FoodItem.objects.create(
         source=FoodItem.SOURCE_CUSTOM,
@@ -149,8 +149,9 @@ def test_foods_check_rejects_custom_source() -> None:
 @pytest.mark.django_db
 @pytest.mark.integration
 def test_foods_check_hides_another_users_owned_item() -> None:
-    # KAN-150 defense in depth: even an owned row under a catalog source is
-    # visible only to its owner.
+    # KAN-150 defense in depth for /foods/check only: no API path creates an
+    # owned row under a catalog source today (only the custom upsert sets
+    # owner), but if one ever exists, check must not hand its id to others.
     alice, _ = _check_client("check-alice@example.com")
     bob, bob_user = _check_client("check-bob@example.com")
     item = FoodItem.objects.create(
