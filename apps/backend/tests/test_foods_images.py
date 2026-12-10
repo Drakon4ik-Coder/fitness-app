@@ -6,6 +6,7 @@ import zlib
 import pytest
 from PIL import Image, ImageFile, PngImagePlugin
 
+from foods import images
 from foods.images import MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, validate_and_normalize_image
 
 
@@ -202,10 +203,24 @@ def test_formats_outside_the_allowlist_are_not_parsed(fmt: str) -> None:
 
 @pytest.mark.parametrize("size", [(10, 0), (0, 10)])
 def test_zero_dimension_image_rejected_as_invalid(size: tuple[int, int]) -> None:
-    # A header-only PNG with a zero edge passes verify/convert/thumbnail and
-    # only fails inside the JPEG encoder; that must be a 400, not a 500.
+    # End to end: today Pillow's PNG plugin already refuses a zero edge at
+    # open, so this guards the 400 whichever layer rejects it.
     with pytest.raises(ValueError, match="^File is not a valid image.$"):
         validate_and_normalize_image(_png_header_only(*size), "image/png")
+
+
+@pytest.mark.parametrize("size", [(10, 0), (0, 10)])
+def test_open_bounded_rejects_zero_dimension_header(
+    size: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Our own guard, independent of what a Pillow plugin happens to accept:
+    # a header that reports a zero edge never reaches verify() or a decoder.
+    header = Image.new("L", (1, 1))
+    header._size = size
+    monkeypatch.setattr(images.Image, "open", lambda *args, **kwargs: header)
+
+    with pytest.raises(ValueError, match="^File is not a valid image.$"):
+        images._open_bounded(b"any")
 
 
 def test_encoder_failure_is_a_bad_upload_not_a_server_error(
