@@ -5,7 +5,7 @@ from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.utils import timezone
@@ -134,14 +134,40 @@ class GoogleLoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        # If the email is already in use, let the user in and verify it.
         if not user.email_verified:
-            user.email_verified = True
-            user.save(update_fields=["email_verified"])
+            _claim_unverified_account(user)
 
         # Mint OUR tokens — same shape as /token.
         refresh = RefreshToken.for_user(user)
         return Response({"access": str(refresh.access_token), "refresh": str(refresh)})
+
+
+def _claim_unverified_account(user: User) -> None:
+    """Hand an unverified row to the inbox owner Google just vouched for.
+
+    Account pre-hijacking: anyone can register the victim's email with a
+    password of their own. If Google then verified the row as-is, the
+    attacker's password would pass the verified-email login gate and they
+    would share the victim's account. Google proves who owns the inbox, not
+    who set the password or ticked the consent boxes, so everything the
+    unproven registrant set is discarded: the password, any refresh tokens
+    (none should have reached the registrant, as /token refuses unverified
+    users; defence in depth), and the policy/health-data consent, which must
+    rest on the owner's own act (GDPR Art. 9), so the consent gate asks them
+    afresh.
+
+    One transaction: a verified row that still carries the old password is
+    exactly the hijack, so it must never be committed, even part-way.
+    """
+    with transaction.atomic():
+        user.set_unusable_password()
+        user.email_verified = True
+        user.accepted_policy_version = ""
+        user.save(
+            update_fields=["password", "email_verified", "accepted_policy_version"]
+        )
+        user.policy_acceptances.all().delete()
+        _revoke_refresh_tokens(user)
 
 
 class EmailVerifiedTokenObtainPairView(TokenObtainPairView):
