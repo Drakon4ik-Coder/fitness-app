@@ -38,7 +38,10 @@ Future<void> _pumpGate(
         versionService: service,
         loadBuildNumber: loadBuildNumber ?? () async => '1',
         openUrl: openUrl ?? (_) async => true,
-        resolveUpdateUrl: resolveUpdateUrl ?? () => Uri.parse(kPlayStoreUrl),
+        // Passed through unchanged so tests that don't inject one exercise
+        // the real EnvironmentConfig wiring (APP_ENV defaults to local →
+        // Play listing), which the "Update opens the Play listing" test pins.
+        resolveUpdateUrl: resolveUpdateUrl,
         child: const Scaffold(body: Text('app content')),
       ),
     ),

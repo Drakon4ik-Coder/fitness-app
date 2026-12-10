@@ -75,8 +75,10 @@ detect job's summary shows the plan (baseline, breaking, build, raise) and
 the job that raises the minimum writes its outcome there too.
 
 If a staging run fails (Firebase or Render hiccup), fix the cause and use
-**Re-run failed jobs**: it reuses the plan, so nothing is rebuilt and the
-minimum is never lowered. **Re-run all jobs** also works but uploads the
+**Re-run failed jobs**: it reuses the detect job's plan and the minimum is
+never lowered. A failed `tag` or `raise-min-build` job reruns alone, with
+no rebuild; a failed `distribute` job rebuilds and re-uploads the APK
+(testers may get a second email). **Re-run all jobs** also works but uploads the
 APK again (testers get a second email), and a re-run of a run older than
 the newest `staging-build-N` tag does nothing. A failed run is not retried
 by the next push unless that push changes the contract again, so don't

@@ -28,7 +28,10 @@ automatically (KAN-142, see "Forced update / deprecation window" below).
 Weekly train steps:
 
 1. Open a `develop → main` PR.
-2. Verify Backend CI, Mobile CI, and `contract-compat` are green.
+2. Verify Backend CI, Mobile CI, and `contract-compat` are green. (The one
+   exception is a deliberate API retirement: see "Forced update /
+   deprecation window" below for when a red `contract-compat` may be
+   merged.)
 3. Merge. `deploy-server.yml` deploys prod automatically after Backend CI
    passes on `main` and ends with a `/health/?db=1` smoke check.
 4. Dispatch **Mobile Release** (`mobile-release.yml`) from `main` on that
@@ -126,11 +129,12 @@ the slimmed contract:
 - **Staging:** Backend CI stays green, so Render's `checksPass` deploys
   the commit as usual, and the staging forced update above locks out old
   staging installs.
-- **Production:** the release-train PR shows `contract-compat` red, and
-  after the merge Backend CI on `main` is red, so `deploy-server.yml` does
-  not deploy automatically. After checking that `contract-compat` is the
-  *only* failing job and that step 3 has locked out every build using the
-  removed shape, run **Deploy to Production** by hand (Actions →
+- **Production:** the release-train PR shows `contract-compat` red. Merge
+  it only after checking that `contract-compat` is the *only* failing
+  check and that step 3 has locked out every build using the removed
+  shape; that check replaces train step 2's "all green". After the merge
+  Backend CI on `main` is red too, so `deploy-server.yml` does not deploy
+  automatically: run **Deploy to Production** by hand (Actions →
   `workflow_dispatch`). That manual run is the explicit sign-off.
 
 ## Version bumps (user-facing milestones)

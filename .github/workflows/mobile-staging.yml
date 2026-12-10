@@ -235,7 +235,11 @@ jobs:
           fi
 
           BUILD=false
-          if [ "$MODE" = manual ] || [ "$BREAKING" = true ]; then BUILD=true; fi
+          # force_update builds too: the raise names this run's build, so an
+          # auto run with it ticked must not raise to an APK it never made.
+          if [ "$MODE" = manual ] || [ "$BREAKING" = true ] || [ "$FORCE_UPDATE" = true ]; then
+            BUILD=true
+          fi
           RAISE=false
           if [ "$FORCE_UPDATE" = true ] || [ "$BREAKING" = true ]; then RAISE=true; fi
           if [ "$ON_DEVELOP" != true ]; then
@@ -258,8 +262,10 @@ jobs:
     needs: detect
     if: needs.detect.outputs.build == 'true'
     runs-on: ubuntu-latest
+    # Read-only: the build and the npx upload run third-party code, so the
+    # write-scoped token for the tag lives in a separate job.
     permissions:
-      contents: write # the staging-build-N tag, nothing else
+      contents: read
     defaults:
       run:
         working-directory: apps/mobile
@@ -268,8 +274,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.detect.outputs.sha }}
-          # The build and the npx upload run third-party code; keep the
-          # write-scoped token out of .git/config. Only the tag step gets it.
           persist-credentials: false
 
       - uses: subosito/flutter-action@v2
@@ -345,11 +349,17 @@ jobs:
             --groups testers \
             --release-notes-file "$RUNNER_TEMP/release-notes.txt"
 
-      # Only after a successful upload: the tag is the next run's baseline,
-      # so it must name an APK testers can actually install. A re-run of this
-      # run reuses its run_number and finds its own tag already there.
+  # Only after a successful upload: the tag is the next run's baseline, so it
+  # must name an APK testers can actually install. A re-run of this run
+  # reuses its run_number and finds its own tag already there.
+  tag:
+    needs: [detect, distribute]
+    if: needs.detect.outputs.on_develop == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the staging-build-N tag, nothing else
+    steps:
       - name: Tag staging-build-${{ github.run_number }}
-        if: needs.detect.outputs.on_develop == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -369,7 +379,7 @@ jobs:
           echo "Tagged $SHA as $TAG"
 
   raise-min-build:
-    needs: [detect, distribute]
+    needs: [detect, tag]
     if: needs.detect.outputs.raise_min == 'true'
     runs-on: ubuntu-latest
     # Holds the account-wide RENDER_API_KEY; the environment's deployment
