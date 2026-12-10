@@ -16,6 +16,15 @@ from preferences.models import UserPreferences
 VERIFY = "accounts.views.google_id_token.verify_oauth2_token"
 URL = "/api/v1/auth/google"
 PASSWORD = "Str0ngPass!word"
+POLICY_VERSION = "2026-07-18"
+
+
+@pytest.fixture(autouse=True)
+def _real_policy_version(settings):
+    # Test settings run with POLICY_VERSION = "" (gate off), under which a
+    # seeded acceptance leaves accepted_policy_version at "" and every
+    # consent-reset assertion here would compare "" == "".
+    settings.POLICY_VERSION = POLICY_VERSION
 
 
 def _claims(**overrides):
@@ -73,6 +82,7 @@ def test_google_login_claims_unverified_account() -> None:
     # must get the account without the registrant's password, sessions or
     # consent.
     user, seeded = _seed_account("dup@example.com", email_verified=False)
+    assert user.accepted_policy_version == POLICY_VERSION
 
     with patch(VERIFY, return_value=_claims(email="dup@example.com")):
         response = APIClient().post(URL, {"id_token": "x"}, format="json")
@@ -171,7 +181,8 @@ def test_claim_skips_row_verified_since_the_unlocked_read() -> None:
     user.email_verified = True
     user.save(update_fields=["password", "email_verified"])
 
-    _claim_unverified_account(stale)
+    # True, not falsy: the view reads a falsy result as "account disabled".
+    assert _claim_unverified_account(stale) is True
 
     user.refresh_from_db()
     assert user.check_password("N3wOwnerPass!word")
