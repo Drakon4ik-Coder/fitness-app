@@ -44,6 +44,10 @@ well as `main`), and `render.yaml` configures:
 - `healthCheckPath: /health/` — intentionally shallow so a transient
   Supabase blip does not make Render roll back or restart the service.
 
+Backend CI's `contract-compat` job only warns on pushes to `develop`, so a
+breaking contract change still passes checks and deploys to staging; the
+next section covers how old staging installs are then forced to update.
+
 ### One-time verification (Render dashboard)
 
 Open Render dashboard → `fitness-backend` → **Settings** and confirm:
@@ -53,6 +57,49 @@ Open Render dashboard → `fitness-backend` → **Settings** and confirm:
 
 If the service is not Blueprint-synced, `render.yaml` does not apply
 automatically and these settings must be configured by hand.
+
+## Staging forced update (KAN-142)
+
+A CI-green push to `develop` whose `contracts/openapi.yaml` is breaking
+against the newest `staging-build-N` tag builds and distributes a new
+staging APK (build N = Mobile Staging Distribution's run number), then
+raises the Render staging service's `MIN_SUPPORTED_APP_BUILD` to N and
+redeploys it, so older staging installs get the update dialog. A manual
+run of **Mobile Staging Distribution** with **force update** ticked does
+the same for breaks oasdiff can't see. Runs never overlap and a running
+one is never cancelled, so a queued run diffs against the tag the previous
+one created. GitHub keeps only the newest *pending* run, so two quick
+breaking merges produce one build (a superseded pending run shows as
+cancelled; re-dispatch a manual run if that happened to yours). The
+detect job's summary shows the plan (baseline, breaking, build, raise) and
+the job that raises the minimum writes its outcome there too. The flow, and why prod is left alone, is in `docs/RELEASE.md`
+→ "Forced update / deprecation window".
+
+### One-time setup
+
+1. Firebase console → **App Distribution** → **Invite links** → create a
+   link for the "testers" group; save it as the repo Actions variable
+   `STAGING_UPDATE_URL`. Staging builds bake it in and the update dialog
+   opens it; without it the dialog only tells testers to open the Firebase
+   App Tester app or their latest invite email.
+2. GitHub → **Settings → Environments** → new environment
+   `staging-render`, deployment branches limited to `develop`. Add the
+   secret `RENDER_API_KEY` (Render → **Account settings → API keys**) and
+   the variable `RENDER_STAGING_SERVICE_ID` (the `srv-…` id in the staging
+   service's dashboard URL). Only the job that raises the minimum uses this
+   environment, so manual runs that should raise it must be started from
+   `develop`.
+3. Seed the baseline: run **Mobile Staging Distribution** by hand from
+   `develop` once after the KAN-142 merge. Its `staging-build-N` tag is
+   what auto mode diffs against; until it exists, breaking changes build
+   nothing ("no staging baseline yet").
+4. Rotate the Render key if it is ever exposed: Render API keys are
+   account-wide, so it can manage every service in the Render account, not
+   just staging.
+5. Local caveat: a local
+   `flutter run --flavor staging --dart-define=APP_ENV=staging` build has
+   build number 1 and is blocked once staging's minimum is above 1; pass
+   `--build-number=` with a large number when testing against staging.
 
 ## Staging keep-alive
 

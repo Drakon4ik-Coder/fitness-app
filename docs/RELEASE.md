@@ -21,8 +21,9 @@ app and backend move in lockstep, so compatibility (below) is the real
 guard. The train adds a reviewable weekly batch, cut together with the
 mobile release from the same commit.
 Staging (`develop`) deploys automatically once CI passes and the commit
-touches `apps/backend/**` or `render.yaml` (see `docs/OPERATIONS.md`;
-staging forced updates for breaking changes are tracked in KAN-142).
+touches `apps/backend/**` or `render.yaml` (see `docs/OPERATIONS.md`). A
+breaking contract change on `develop` also force-updates staging installs
+automatically (KAN-142, see "Forced update / deprecation window" below).
 
 Weekly train steps:
 
@@ -81,18 +82,48 @@ still supports. It is read from the `MIN_SUPPORTED_APP_BUILD` environment
 variable on the backend host (default 0 = nothing blocked), so ops can
 raise it without a code deploy. On startup the app compares its own
 `versionCode` against it and, when below, shows a non-dismissible update
-dialog linking to the Play listing. The check fails open — an unreachable
-backend or malformed payload starts the app normally (offline-first); only
-a definitive too-old verdict blocks.
+dialog linking to the Play listing (staging builds link elsewhere, see
+below). The check fails open — an unreachable backend or malformed payload
+starts the app normally (offline-first); only a definitive too-old verdict
+blocks.
+
+**Staging** raises its own minimum automatically (KAN-142). When a
+CI-green push to `develop` changes `contracts/openapi.yaml`, Backend CI's
+`staging-update-trigger` job dispatches **Mobile Staging Distribution**
+(`mobile-staging.yml`) in `auto` mode for that commit. It diffs the
+commit's contract against the one at the newest `staging-build-N` tag with
+`oasdiff breaking`. Not breaking → nothing is built. Breaking → it builds
+and distributes a staging APK whose build number N is that workflow's run
+number, tags the commit `staging-build-N`, then raises the staging
+backend's `MIN_SUPPORTED_APP_BUILD` to N (never lowers it) and redeploys
+staging, so older staging installs hit the update dialog. A manual run
+with **force update** ticked does the same for breaks oasdiff can't see
+(same schema, changed meaning). A manual run without it always distributes
+and tags, and raises the minimum only if its contract is breaking against
+the newest tag (once its tag replaces that baseline, no later run could see
+the break). On staging builds the dialog opens the
+Firebase App Distribution invite link baked in at build time
+(`STAGING_UPDATE_URL`); without a valid link it shows no button and tells
+testers to open the Firebase App Tester app or their latest invite email.
+Until a first manual run has created a `staging-build-*` tag there is no
+baseline and auto mode builds nothing (setup: `docs/OPERATIONS.md`).
+Render deploys the breaking backend as soon as CI passes while the APK
+takes ~10 min, so in that window old staging installs talk to the new API
+unblocked; that is accepted for staging. Prod's `MIN_SUPPORTED_APP_BUILD`
+is never raised automatically: step 3 above stays a deliberate, manual
+bump.
 
 Retiring the old shape in step 4 above will still trip `contract-compat`
-against the pre-removal tag, and that red job is a real gate, not just a
-warning, until the next release is tagged with the slimmed contract:
+against the pre-removal tag. On pushes to `develop` that job only warns;
+on PRs (including the `develop → main` release train) and on `main` it is
+a real gate, not just a warning, until the next release is tagged with
+the slimmed contract:
 
-- **Staging:** Render's `checksPass` holds back that commit and every later
-  one on `develop`. Deploy staging by hand from the Render dashboard
-  (Manual Deploy).
-- **Production:** Backend CI on `main` is red, so `deploy-server.yml` does
+- **Staging:** Backend CI stays green, so Render's `checksPass` deploys
+  the commit as usual, and the staging forced update above locks out old
+  staging installs.
+- **Production:** the release-train PR shows `contract-compat` red, and
+  after the merge Backend CI on `main` is red, so `deploy-server.yml` does
   not deploy automatically. After checking that `contract-compat` is the
   *only* failing job and that step 3 has locked out every build using the
   removed shape, run **Deploy to Production** by hand (Actions →

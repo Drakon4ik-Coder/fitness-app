@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `MIN_SUPPORTED_APP_BUILD`, default 0 = disabled); on startup the app
   compares its versionCode and blocks with an update dialog when below,
   failing open when offline (KAN-100).
+- Staging forced updates: a breaking API contract change on `develop`
+  automatically distributes a new staging build and raises staging's
+  minimum supported build, so older staging installs are force-updated; the
+  staging update dialog opens the Firebase App Distribution invite link
+  (KAN-142).
 - 
 
 ### Changed
