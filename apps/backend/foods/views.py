@@ -1,5 +1,6 @@
 from django.core.files.base import ContentFile
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from drf_spectacular.utils import (
     OpenApiParameter,
@@ -74,8 +75,6 @@ class FoodTypeaheadView(APIView):
         },
     )
     def get(self, request: Request) -> Response:
-        from django.db.models import Q
-
         query = request.query_params.get("q", "").strip()
         if not query:
             return Response([])
@@ -255,9 +254,14 @@ class FoodCheckView(APIView):
         serializer = FoodItemCheckSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        item = FoodItem.objects.filter(
-            source=data["source"], external_id=data["external_id"]
-        ).first()
+        item = (
+            FoodItem.objects.filter(
+                source=data["source"], external_id=data["external_id"]
+            )
+            # KAN-150 (IDOR): never expose another user's private food via /foods/check.
+            .filter(Q(owner__isnull=True) | Q(owner=request.user))
+            .first()
+        )
         if item is None:
             return Response(
                 {

@@ -1,5 +1,6 @@
-from typing import Any
+from typing import Any, cast
 
+from django.db.models import Q
 from rest_framework import serializers
 
 from foods.models import FoodItem
@@ -9,8 +10,11 @@ from nutrition.utils import calculate_macros, serialize_decimal
 
 
 class MealEntryCreateSerializer(serializers.Serializer):
+    # Global foods only until __init__ widens it to the caller's own custom
+    # foods (KAN-150): if the per-request scoping is ever skipped, this fails
+    # closed instead of exposing every user's private foods.
     food_item_id = serializers.PrimaryKeyRelatedField(
-        queryset=FoodItem.objects.all(), source="food_item"
+        queryset=FoodItem.objects.filter(owner__isnull=True), source="food_item"
     )
     meal_type = serializers.ChoiceField(choices=MealEntry.MEAL_TYPE_CHOICES)
     quantity_g = serializers.DecimalField(max_digits=8, decimal_places=2)
@@ -24,6 +28,22 @@ class MealEntryCreateSerializer(serializers.Serializer):
     # edits queued behind the create keep their LWW order (KAN-28). Write-only
     # input; the view pops it and passes the clamped time to save().
     client_updated_at = serializers.DateTimeField(required=False, write_only=True)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        # KAN-150 (IDOR): sequential pks would otherwise let anyone log, and so
+        # read back, another user's private food. Soft-deleted own foods stay
+        # selectable so re-logging from history keeps working; the error for a
+        # foreign pk is DRF's "does not exist", same as a missing one.
+        if user is not None and not user.is_anonymous:
+            field = cast(
+                serializers.PrimaryKeyRelatedField, self.fields["food_item_id"]
+            )
+            field.queryset = FoodItem.objects.filter(
+                Q(owner__isnull=True) | Q(owner=user)
+            )
 
     def create(self, validated_data: dict[str, Any]) -> MealEntry:
         request = self.context.get("request")
