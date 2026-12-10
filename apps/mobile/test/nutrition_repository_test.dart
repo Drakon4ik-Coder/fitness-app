@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:fitness_app/core/app_log.dart';
 import 'package:fitness_app/features/nutrition/data/api_exceptions.dart';
 import 'package:fitness_app/features/nutrition/data/nutrition_api_service.dart';
 import 'package:fitness_app/features/nutrition/data/nutrition_repository.dart';
@@ -23,6 +24,11 @@ class _FakeNutritionApi implements NutritionApiService {
   /// Fails updates as network errors while reads still work, so a queued
   /// edit stays in the outbox through a refresh's delta pull.
   bool updatesUnreachable = false;
+
+  /// Scripted server responses keyed like [_checkOnline]'s `what` ('create',
+  /// 'update', 'delete', ...): the call throws the mapped [ApiException] until
+  /// the key is removed.
+  final Map<String, ApiException> failures = {};
   int _nextServerId = 100;
 
   /// Server-side entries by uuid; value null means tombstone.
@@ -52,6 +58,10 @@ class _FakeNutritionApi implements NutritionApiService {
   void _checkOnline(String what) {
     if (offline) {
       throw ApiException('offline: $what', isNetworkError: true);
+    }
+    final failure = failures[what];
+    if (failure != null) {
+      throw failure;
     }
   }
 
@@ -809,6 +819,161 @@ void main() {
       expect(store.cursor, isNull);
       expect(store.dayPayloads, isEmpty);
     });
+  });
+
+  group('transient server errors keep the queue (KAN-148)', () {
+    late List<String> logged;
+
+    setUp(() {
+      logged = [];
+      appErrorLogger = (context, error, stackTrace) => logged.add(context);
+    });
+    tearDown(() => appErrorLogger = null);
+
+    Future<NutritionEntry> logLunch({int backendId = 7}) => repo.createEntry(
+      food: makeTestFood(backendId: backendId),
+      mealType: 'lunch',
+      quantityG: 200,
+      consumedAt: DateTime(today.year, today.month, today.day, 13),
+    );
+
+    for (final status in [500, 502, 503, 504, 408, 429, 403]) {
+      test('a create that gets $status stays queued, then replays', () async {
+        await seedToday();
+        api.failures['create'] = ApiException(
+          'Server said $status.',
+          statusCode: status,
+        );
+        final entry = await logLunch();
+        final uuid = entry.uuid!;
+
+        logged.clear();
+        await repo.pushOutbox();
+        expect(logged, ['Outbox replay deferred']);
+        // The refresh still converges; the kept op just rides along.
+        await repo.refreshDay(today);
+
+        expect(store.outbox.single.kind, 'create');
+        expect(store.outbox.single.entryUuid, uuid);
+        expect(store.entries[uuid]!.pending, isTrue);
+        expect(store.entries[uuid]!.serverId, isNull);
+        expect(api.createUuids, isEmpty);
+
+        // Server recovers: the next replay lands the kept create.
+        api.failures.remove('create');
+        await repo.pushOutbox();
+
+        expect(store.outbox, isEmpty);
+        expect(api.createUuids, [uuid]);
+        expect(store.entries[uuid]!.pending, isFalse);
+        expect(store.entries[uuid]!.serverId, isNotNull);
+        expect(store.entries[uuid]!.serverId, isNot(0));
+      });
+    }
+
+    test('an update that gets 429 stays queued too', () async {
+      await seedToday();
+      final entry = await logLunch(); // synced online
+      final uuid = entry.uuid!;
+      api.failures['update'] = ApiException(
+        'Too many requests.',
+        statusCode: 429,
+      );
+
+      await repo.updateEntry(entry, quantityG: 250);
+      await repo.refreshDay(today);
+
+      expect(store.outbox.single.kind, 'update');
+      expect(store.entries[uuid]!.pending, isTrue);
+      expect(store.entries[uuid]!.quantityG, 250);
+      expect(api.serverEntries[uuid]!.quantityG, 200);
+
+      api.failures.remove('update');
+      await repo.pushOutbox();
+
+      expect(store.outbox, isEmpty);
+      expect(store.entries[uuid]!.pending, isFalse);
+      expect(api.serverEntries[uuid]!.quantityG, 250);
+    });
+
+    test('a blocked op holds back every op behind it, in order', () async {
+      await seedToday();
+      final synced = await logLunch();
+      api.failures['create'] = ApiException(
+        'Service unavailable.',
+        statusCode: 503,
+      );
+      final blocked = await logLunch(backendId: 8);
+      await repo.updateEntry(synced, quantityG: 250);
+
+      await repo.pushOutbox();
+
+      expect(store.outbox.map((op) => (op.kind, op.entryUuid)), [
+        ('create', blocked.uuid),
+        ('update', synced.uuid),
+      ]);
+      expect(api.updateCalls, 0); // never skipped past the blocked create
+      expect(store.entries[blocked.uuid]!.pending, isTrue);
+      expect(store.entries[synced.uuid]!.pending, isTrue);
+
+      api.failures.remove('create');
+      await repo.pushOutbox();
+
+      expect(store.outbox, isEmpty);
+      expect(api.createUuids, [synced.uuid, blocked.uuid]);
+      expect(api.updateCalls, 1);
+      expect(api.serverEntries[synced.uuid]!.quantityG, 250);
+    });
+
+    test('a status-less, non-network error keeps the op', () async {
+      await seedToday();
+      // E.g. the response failed to parse after the server took the write.
+      api.failures['create'] = ApiException('Unable to log food.');
+      final entry = await logLunch();
+
+      logged.clear();
+      await repo.pushOutbox();
+
+      expect(logged, ['Outbox replay deferred']);
+      expect(store.outbox.single.entryUuid, entry.uuid);
+      expect(store.entries[entry.uuid]!.pending, isTrue);
+    });
+
+    test('401 still rethrows from pushOutbox and keeps the op', () async {
+      api.failures['create'] = ApiException(
+        'Session expired.',
+        statusCode: 401,
+      );
+      final entry = await logLunch(); // the optimistic write swallows it
+
+      await expectLater(
+        repo.pushOutbox(),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => e.isUnauthorized,
+            'isUnauthorized',
+            isTrue,
+          ),
+        ),
+      );
+      expect(store.outbox.single.entryUuid, entry.uuid);
+      expect(store.entries[entry.uuid]!.pending, isTrue);
+      expect(logged, isEmpty);
+    });
+
+    for (final status in [400, 409, 422]) {
+      test('a definitive $status is still dropped', () async {
+        await seedToday();
+        final entry = await logLunch();
+        api.failures['update'] = ApiException('Rejected.', statusCode: status);
+
+        await repo.updateEntry(entry, quantityG: 250);
+
+        expect(store.outbox, isEmpty);
+        expect(store.entries[entry.uuid]!.pending, isFalse);
+        expect(logged, isEmpty);
+      });
+    }
   });
 
   // Each test pins behavior a surviving mutant showed no test asserted

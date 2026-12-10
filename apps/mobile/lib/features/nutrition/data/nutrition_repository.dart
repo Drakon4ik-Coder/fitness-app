@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import '../../../core/app_log.dart';
 import 'api_exceptions.dart';
 import 'food_models.dart';
 import 'nutrition_api_service.dart';
@@ -306,10 +307,13 @@ class NutritionRepository {
 
   // --- outbox replay ---
 
-  /// Replays queued offline writes in order. Stops (keeping the remaining
-  /// queue) on connectivity failures; drops ops the server has definitively
-  /// rejected (4xx) — the next delta pull restores the server's truth locally.
-  /// Throws nothing except unauthorized, which callers turn into a logout.
+  /// Replays queued offline writes in order. Only a definitive server
+  /// rejection (see [_isDefinitiveRejection]) drops an op — the next delta
+  /// pull restores the server's truth locally. Any other failure (offline,
+  /// 5xx, 408, 429, 403 policy re-consent, a status-less error) stops the
+  /// replay and keeps that op and every op behind it for the next refresh or
+  /// write, exactly as when offline. Throws nothing except unauthorized,
+  /// which callers turn into a logout.
   Future<void> pushOutbox() async {
     for (final op in await _store.readOutbox()) {
       try {
@@ -321,6 +325,14 @@ class NutritionRepository {
         if (error.isUnauthorized) {
           rethrow;
         }
+        if (!_isDefinitiveRejection(error)) {
+          // Stop rather than skip ahead: later ops may depend on this one (an
+          // edit queued behind its create). No backoff here — the retry is
+          // paced by the user's next refresh or write. Log the error only;
+          // the op payload is health data.
+          logError('Outbox replay deferred', error, StackTrace.current);
+          return;
+        }
         // Server verdict: replaying again can't succeed. Drop the op and let
         // delta sync converge this entry back to the server state.
         await _store.inTransaction((txn) async {
@@ -329,6 +341,23 @@ class NutritionRepository {
         });
       }
     }
+  }
+
+  /// Whether [error] is a verdict on the op itself, so replaying it can never
+  /// succeed. Dropping is irreversible, so anything that may pass on a later
+  /// try keeps the queue: 5xx, 408 and 429 are transient; 403 on these
+  /// endpoints means "re-accept the updated policy" (the app syncs before its
+  /// consent gate shows, so dropping would wipe the queue on a policy bump);
+  /// and a status-less error can be a parse failure after the server already
+  /// accepted the write, which is safe to retry because replay is idempotent
+  /// on the client uuid. 401 is listed for completeness — [pushOutbox]
+  /// rethrows it before asking.
+  static bool _isDefinitiveRejection(ApiException error) {
+    final status = error.statusCode;
+    return status != null &&
+        status >= 400 &&
+        status < 500 &&
+        !const {401, 403, 408, 429}.contains(status);
   }
 
   Future<void> _tryPushOutbox() async {
