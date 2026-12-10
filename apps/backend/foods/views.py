@@ -1,5 +1,11 @@
+import logging
+from typing import Any
+from uuid import uuid4
+
 from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from drf_spectacular.utils import (
     OpenApiParameter,
@@ -16,7 +22,12 @@ from rest_framework.views import APIView
 from accounts.permissions import PolicyConsentAccepted
 from config.throttling import AtomicScopedRateThrottle
 from foods import fatsecret
-from foods.images import images_ok, safe_signature, validate_and_normalize_image
+from foods.images import (
+    MAX_IMAGE_BYTES,
+    images_ok,
+    safe_signature,
+    validate_and_normalize_image,
+)
 from foods.models import FoodItem
 from foods.serializers import (
     CustomFoodSerializer,
@@ -27,6 +38,9 @@ from foods.serializers import (
     FoodItemSerializer,
 )
 from foods.typeahead import typeahead_match
+from foods.upload_limits import MaxSizeUploadHandler
+
+logger = logging.getLogger(__name__)
 
 
 def _fatsecret_error_response(exc: Exception) -> Response:
@@ -176,9 +190,156 @@ class CustomFoodDetailView(APIView):
         return Response(status=204)
 
 
+_NOT_FOUND_DETAIL = {"detail": "Not found."}
+_IMAGE_TOO_BIG = "Image exceeds maximum allowed size."
+
+
+def _find_uploadable_food(
+    request: Request, food_item_id: int, *, lock: bool = False
+) -> FoodItem | None:
+    # Shared catalog rows (owner null) plus the caller's own live foods only.
+    # Missing, foreign and soft-deleted ids all get the same 404 so sequential
+    # ids can't be probed for existence.
+    queryset = FoodItem.objects.select_for_update() if lock else FoodItem.objects
+    return queryset.filter(
+        Q(owner__isnull=True) | Q(owner=request.user),
+        deleted_at__isnull=True,
+        pk=food_item_id,
+    ).first()
+
+
+def _shared_image_protected(item: FoodItem) -> bool:
+    # The shared catalog is visible to everyone and only promotion may change
+    # shared data (KAN-154/KAN-32), so an upload can only give a shared food
+    # its first image or repair a broken one.
+    return item.owner_id is None and images_ok(item)
+
+
+def _keeps_current_image(item: FoodItem, incoming_sig: str | None) -> bool:
+    return _shared_image_protected(item) or (
+        images_ok(item) and incoming_sig == item.image_signature
+    )
+
+
+def _discard_stored_image(name: str) -> None:
+    # Storage is not transactional, so this cleanup runs after the DB outcome
+    # it follows is already decided. Failing here must not replace that
+    # outcome (the client's 200, or the original exception); the worst case is
+    # an orphaned file, logged so it can be cleaned up.
+    try:
+        default_storage.delete(name)
+    except Exception:
+        logger.exception("Could not delete food image file %s", name)
+
+
 class FoodImageUploadView(APIView):
     parser_classes = [MultiPartParser]
     permission_classes = [IsAuthenticated, PolicyConsentAccepted]
+    _size_guard: MaxSizeUploadHandler | None = None
+
+    def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
+        # Upload handlers can only be swapped before anything parses the body,
+        # so this runs ahead of authentication and permissions: that stays
+        # true even if a future auth class (session auth's CSRF check) reads
+        # POST data.
+        django_request = request._request
+        self._size_guard = MaxSizeUploadHandler(django_request)
+        django_request.upload_handlers = [
+            self._size_guard,
+            *django_request.upload_handlers,
+        ]
+        super().initial(request, *args, **kwargs)
+
+    def _current_state(self, request: Request, item: FoodItem) -> Response:
+        return Response(FoodItemSerializer(item, context={"request": request}).data)
+
+    def _body_too_big(self, request: Request) -> bool:
+        # The first body access: DRF parses the multipart stream here, through
+        # the size guard. A cut-off body simply lacks the image, so the guard's
+        # verdict has to win over "image is required".
+        _ = request.data
+        return self._size_guard is not None and self._size_guard.too_big
+
+    def _read_signature(self, request: Request) -> str | None:
+        raw_sig = request.data.get("image_signature")
+        # DRF merges multipart file parts into request.data, so a file sent
+        # under this name arrives as an UploadedFile, not a string.
+        if raw_sig is not None and not isinstance(raw_sig, str):
+            raise ValueError("image_signature must be a string.")
+        incoming_sig = (raw_sig or "").strip() or None
+        max_len = FoodItem._meta.get_field("image_signature").max_length
+        if incoming_sig is not None and max_len is not None:
+            if len(incoming_sig) > max_len:
+                raise ValueError(
+                    f"image_signature must be at most {max_len} characters."
+                )
+        return incoming_sig
+
+    def _read_image(self, request: Request) -> bytes | None:
+        image_file = request.FILES.get("image")
+        if not image_file:
+            return None
+        # Before read(), so an oversize file is never pulled into memory
+        # whichever handler stored it.
+        if image_file.size is not None and image_file.size > MAX_IMAGE_BYTES:
+            raise ValueError(_IMAGE_TOO_BIG)
+        return validate_and_normalize_image(
+            image_file.read(), image_file.content_type or ""
+        )
+
+    def _store_new_image(
+        self, item: FoodItem, incoming_sig: str | None, image_bytes: bytes
+    ) -> str:
+        # Mirrors FieldFile.save without touching the row. The random prefix
+        # makes every upload's name new, never a name that was merely freed:
+        # a row whose file went missing still has its old name queued for an
+        # on-commit delete by whichever upload replaces it, and reusing that
+        # name would let the delete take this upload's live file. It leads so
+        # that max_length trimming (which cuts from the end) keeps it.
+        field = item.image.field
+        unique = uuid4().hex[:12]
+        name = field.generate_filename(
+            item, f"{unique}-{safe_signature(incoming_sig)}.jpg"
+        )
+        return default_storage.save(
+            name, ContentFile(image_bytes), max_length=field.max_length
+        )
+
+    def _swap_in_image(
+        self,
+        request: Request,
+        food_item_id: int,
+        new_name: str,
+        incoming_sig: str | None,
+    ) -> tuple[FoodItem | None, bool]:
+        # Returns the row's current state and whether it now references
+        # new_name. The lock covers only this bookkeeping: the body was read
+        # and decoded before it, so a slow client can't hold the row.
+        with transaction.atomic():
+            # Re-checked under the lock: since the unlocked check a concurrent
+            # upload may have given a shared food its image (or stored the
+            # same signature), or the food may have been deleted.
+            item = _find_uploadable_food(request, food_item_id, lock=True)
+            if item is None or _keeps_current_image(item, incoming_sig):
+                return item, False
+            old_name = item.image.name if item.image else None
+            item.image.name = new_name
+            item.image_status = FoodItem.IMAGE_STATUS_OK
+            item.image_downloaded_at = timezone.now()
+            item.image_signature = incoming_sig
+            item.save(
+                update_fields=[
+                    "image",
+                    "image_status",
+                    "image_downloaded_at",
+                    "image_signature",
+                ]
+            )
+            if old_name and old_name != new_name:
+                # Only after commit: a rollback must leave the row pointing at
+                # a file that still exists.
+                transaction.on_commit(lambda: _discard_stored_image(old_name))
+        return item, True
 
     @extend_schema(
         responses={
@@ -189,55 +350,39 @@ class FoodImageUploadView(APIView):
         },
     )
     def post(self, request: Request, food_item_id: int) -> Response:
-        with transaction.atomic():
-            try:
-                item = FoodItem.objects.select_for_update().get(pk=food_item_id)
-            except FoodItem.DoesNotExist:
-                return Response({"detail": "Not found."}, status=404)
+        item = _find_uploadable_food(request, food_item_id)
+        if item is None:
+            return Response(_NOT_FOUND_DETAIL, status=404)
+        # A 200 with the current state (not an error) because the mobile
+        # upload is best-effort and an error would only add log noise.
+        if _shared_image_protected(item):
+            return self._current_state(request, item)
+        if self._body_too_big(request):
+            return Response({"detail": _IMAGE_TOO_BIG}, status=400)
 
-            incoming_sig = (request.data.get("image_signature") or "").strip() or None
+        try:
+            incoming_sig = self._read_signature(request)
+            if _keeps_current_image(item, incoming_sig):
+                return self._current_state(request, item)
+            image_bytes = self._read_image(request)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        if image_bytes is None:
+            return Response({"detail": "image is required."}, status=400)
 
-            max_sig_len = FoodItem._meta.get_field("image_signature").max_length
-            if (
-                incoming_sig is not None
-                and max_sig_len is not None
-                and len(incoming_sig) > max_sig_len
-            ):
-                return Response(
-                    {
-                        "detail": (
-                            f"image_signature must be at most {max_sig_len} characters."
-                        )
-                    },
-                    status=400,
-                )
-
-            if images_ok(item) and incoming_sig == item.image_signature:
-                return Response(
-                    FoodItemSerializer(item, context={"request": request}).data
-                )
-
-            image_file = request.FILES.get("image")
-            if not image_file:
-                return Response({"detail": "image is required."}, status=400)
-
-            try:
-                image_bytes = validate_and_normalize_image(
-                    image_file.read(), image_file.content_type or ""
-                )
-            except ValueError as exc:
-                return Response({"detail": str(exc)}, status=400)
-
-            sig = safe_signature(incoming_sig)
-            if item.image:
-                item.image.delete(save=False)
-            item.image.save(f"{sig}.jpg", ContentFile(image_bytes), save=False)
-            item.image_status = FoodItem.IMAGE_STATUS_OK
-            item.image_downloaded_at = timezone.now()
-            item.image_signature = incoming_sig
-            item.save()
-
-        return Response(FoodItemSerializer(item, context={"request": request}).data)
+        new_name = self._store_new_image(item, incoming_sig, image_bytes)
+        try:
+            current, applied = self._swap_in_image(
+                request, food_item_id, new_name, incoming_sig
+            )
+        except Exception:
+            _discard_stored_image(new_name)
+            raise
+        if not applied:
+            _discard_stored_image(new_name)
+        if current is None:
+            return Response(_NOT_FOUND_DETAIL, status=404)
+        return self._current_state(request, current)
 
 
 class FoodCheckView(APIView):
