@@ -86,11 +86,11 @@ Root URLconf: `config/urls.py`
 - `FoodTypeaheadView` — name-based search
 - `FoodIngestView` — import a food from OpenFoodFacts
 - `CustomFoodView`, `CustomFoodDetailView` — owner-scoped custom foods (upsert by client UUID)
-- `FoodCheckView` — barcode/content-hash freshness check
+- `FoodCheckView` — barcode/content-hash freshness check (sees only global foods and the caller's own, KAN-150)
 - `FoodImageUploadView` — multipart image upload for a food item
 
 `nutrition/views.py`
-- `MealEntryCreateView` — log a meal (idempotent on `client_uuid`; a re-create carrying a `client_updated_at` newer than the entry's tombstone resurrects it in place — the undo path for swipe-to-delete, KAN-39)
+- `MealEntryCreateView` — log a meal (idempotent on `client_uuid`; a re-create carrying a `client_updated_at` newer than the entry's tombstone resurrects it in place — the undo path for swipe-to-delete, KAN-39). `food_item_id` accepts only global foods and the caller's own custom foods, soft-deleted ones included; a foreign pk gets the same 400 as a missing one (KAN-150)
 - `MealEntryDetailView` — PATCH/DELETE by pk or client UUID (LWW conflict rules)
 - `MealEntrySyncView` — delta feed with opaque `synced_at|id` cursor
 - `NutritionDayView` — totals + per-nutrient breakdown for a date
