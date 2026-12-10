@@ -1,3 +1,23 @@
+/// Play listing for the Update button. The app is not on Play yet — finalize
+/// this URL (applicationId `uk.drakon4ik.symbio`) at Play launch.
+const kPlayStoreUrl =
+    'https://play.google.com/store/apps/details?id=uk.drakon4ik.symbio';
+
+/// Where the forced-update dialog (KAN-100) sends this build, or null when a
+/// staging build has no usable destination and must show instructions
+/// instead.
+///
+/// Staging installs come from Firebase App Distribution, not Play, so they
+/// use the baked-in invite link. That define comes from a repo variable and
+/// ends up in `launchUrl`, so only an `https` URL with a host is accepted:
+/// an `intent:`, `file:` or `javascript:` value must never be launchable.
+Uri? resolveUpdateUrl({required String env, required String stagingUpdateUrl}) {
+  if (env != 'staging') return Uri.parse(kPlayStoreUrl);
+  final uri = Uri.tryParse(stagingUpdateUrl.trim());
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
+  return uri;
+}
+
 class EnvironmentConfig {
   static const String _env = String.fromEnvironment(
     'APP_ENV',
@@ -23,6 +43,10 @@ class EnvironmentConfig {
     'SENTRY_DSN',
     defaultValue: '',
   );
+  static const String _stagingUpdateUrl = String.fromEnvironment(
+    'STAGING_UPDATE_URL',
+    defaultValue: '',
+  );
 
   static const Map<String, String> _baseUrls = {
     'local': 'http://localhost:8000',
@@ -46,4 +70,7 @@ class EnvironmentConfig {
   static String get googleServerClientId => _googleServerClientId;
 
   static String get sentryDsn => _sentryDsn;
+
+  static Uri? get updateUrl =>
+      resolveUpdateUrl(env: _env, stagingUpdateUrl: _stagingUpdateUrl);
 }
