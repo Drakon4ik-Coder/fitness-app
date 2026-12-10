@@ -11,7 +11,8 @@
 #     from `develop`. Always builds. Tick "force_update" to also raise
 #     staging's minimum build to this build (for breaks oasdiff can't see).
 #     A build of another branch still reaches testers but is never tagged
-#     and never raises the minimum.
+#     and never raises the minimum; force_update on one fails the run
+#     instead of quietly distributing without the raise.
 #   - auto: Backend CI's staging-update-trigger job dispatches mode=auto with
 #     its CI-green develop sha whenever the contract changed since the last
 #     develop commit it cleared. The run builds the newest develop commit
@@ -21,9 +22,12 @@
 # Either way, a contract that is breaking versus that tag also raises the
 # minimum: once the tag moves past it, no later run could see the break.
 #
-# Order inside one run is the safety property: build → upload → tag
-# staging-build-<run_number> → raise MIN_SUPPORTED_APP_BUILD → redeploy.
-# The minimum can therefore never name an APK that testers can't install.
+# Order inside one run is the safety property: build → upload → raise
+# MIN_SUPPORTED_APP_BUILD → redeploy → tag staging-build-<run_number>.
+# Upload before raise: the minimum can never name an APK that testers can't
+# install. Raise before tag: the tag is the next run's baseline, so a failed
+# raise leaves the old baseline in place and the next run (or a re-run)
+# raises again, instead of never.
 #
 # The APK's versionCode is this workflow's own run_number. Never move the
 # build into a workflow_call reusable workflow: run_number would become the
@@ -88,12 +92,14 @@ on:
 permissions:
   contents: read
 
-# Never cancelled mid-run: each run must diff against the tag the previous
-# run pushed. GitHub keeps only the newest *pending* run in the group, which
-# is what collapses two quick breaking merges into one build (the newer sha
-# contains the older one's changes).
+# Never cancelled mid-run: each develop run must diff against the tag the
+# previous one pushed. GitHub keeps only the newest *pending* run per group,
+# which is what collapses two quick breaking merges into one build (the newer
+# sha contains the older one's changes). Runs of other refs get their own
+# group: they never tag or raise, and sharing develop's would let a feature
+# build replace a pending develop run whose dispatch is never retried.
 concurrency:
-  group: staging-distribution
+  group: staging-distribution-${{ github.ref == 'refs/heads/develop' && 'develop' || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -193,11 +199,18 @@ jobs:
             manual|auto) ;;
             *) echo "::error::mode must be manual or auto"; exit 1 ;;
           esac
+          # Fail rather than distribute without the raise the operator asked
+          # for: Run workflow defaults to main, so this is an easy slip.
+          if [ "$FORCE_UPDATE" = true ] && [ "$ON_DEVELOP" != true ]; then
+            echo "::error::force_update only works on a run started from develop (on a develop commit); run the workflow again from develop"
+            exit 1
+          fi
 
           # The newest APK testers can have is the baseline; sort on the
           # numeric run-number suffix so build-10 beats build-9. This run's
-          # own tag (present on a re-run) is not its baseline, or a re-run
-          # after a failed raise would see "nothing new" and drop the raise.
+          # own tag (present on a re-run of a run that got as far as tagging)
+          # is not its baseline, or the re-run would see "nothing new" and
+          # skip the raise and redeploy it should repeat.
           BASE_TAG=$( { git tag -l 'staging-build-*' | grep -E '^staging-build-[0-9]+$' \
             | grep -vxF "$OWN_TAG" || true; } | sort -t- -k3 -n | tail -1)
 
@@ -350,12 +363,19 @@ jobs:
             --groups testers \
             --release-notes-file "$RUNNER_TEMP/release-notes.txt"
 
-  # Only after a successful upload: the tag is the next run's baseline, so it
-  # must name an APK testers can actually install. A re-run of this run
-  # reuses its run_number and finds its own tag already there.
+  # Last, after a successful upload and a successful (or skipped) raise. The
+  # tag is the next run's baseline: it must name an APK testers can install,
+  # and it must not move past a break whose raise failed, or later diffs would
+  # see nothing breaking and the minimum would never be raised. A re-run of
+  # this run reuses its run_number and finds its own tag already there.
   tag:
-    needs: [detect, distribute]
-    if: needs.detect.outputs.on_develop == 'true'
+    needs: [detect, distribute, raise-min-build]
+    if: >-
+      always()
+      && needs.detect.result == 'success'
+      && needs.distribute.result == 'success'
+      && (needs.raise-min-build.result == 'success' || needs.raise-min-build.result == 'skipped')
+      && needs.detect.outputs.on_develop == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write # the staging-build-N tag, nothing else
@@ -379,14 +399,17 @@ jobs:
           gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" > /dev/null
           echo "Tagged $SHA as $TAG"
 
+  # After the upload (the minimum must name an installable APK), before the
+  # tag (see the tag job).
   raise-min-build:
-    needs: [detect, tag]
+    needs: [detect, distribute]
     if: needs.detect.outputs.raise_min == 'true'
     runs-on: ubuntu-latest
     # Holds the account-wide RENDER_API_KEY; the environment's deployment
     # branch rule (develop only) is what keeps other refs from reaching it.
     environment: staging-render
     permissions: {}
+    timeout-minutes: 30 # bounds the wait for an in-flight Render deploy
     steps:
       # Plain curl and no third-party actions in this job: the Render key can
       # manage every service in the account. The key only ever lives in a
@@ -434,6 +457,36 @@ jobs:
             echo "MIN_SUPPORTED_APP_BUILD is $CURRENT; not lowered to $NEW_MIN" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # The redeploy only exists to apply the env var, so it must ship the
+          # commit that is live now. A bare POST deploys the branch tip and
+          # skips render.yaml's checksPass, so a red develop commit that
+          # landed during the APK build would reach staging. Resolved before
+          # any write, so an unexpected API answer changes nothing.
+          deploys() {
+            render --fail -o "$RUNNER_TEMP/deploys.json" "$API/deploys?limit=20"
+            # List items are {deploy, cursor}; tolerate bare deploys too.
+            jq -c '[.[] | (.deploy // .)]' "$RUNNER_TEMP/deploys.json"
+          }
+          # A deploy in flight is a newer CI-green commit (auto-deploy waits
+          # for checks). Redeploying the older live commit after it would roll
+          # staging back, so wait for it and redeploy whatever it leaves live.
+          for i in $(seq 1 40); do
+            BUSY=$(deploys | jq '[.[] | select(.status | IN("created", "queued",
+              "build_in_progress", "update_in_progress", "pre_deploy_in_progress"))] | length')
+            [ "$BUSY" -eq 0 ] && break
+            if [ "$i" -eq 40 ]; then
+              echo "::error::a Render deploy is still in progress after 20 minutes; re-run this job once it finishes"
+              exit 1
+            fi
+            echo "a Render deploy is in progress; waiting"
+            sleep 30
+          done
+          LIVE_COMMIT=$(deploys | jq -r '[.[] | select(.status == "live")][0].commit.id // ""')
+          if ! [[ "$LIVE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::no live Render deploy with a commit to redeploy; deploy staging from the dashboard first"
+            exit 1
+          fi
+
           # Equal means a re-run whose earlier attempt already raised it, so
           # the deploy below may be the part that failed: redeploy anyway.
           if [ "$NEW_MIN" -gt "$CURRENT" ]; then
@@ -442,6 +495,6 @@ jobs:
           fi
           # Env var changes only take effect on the next deploy.
           render --fail -o /dev/null -X POST -H 'Content-Type: application/json' \
-            -d '{}' "$API/deploys"
-          echo "MIN_SUPPORTED_APP_BUILD is now $NEW_MIN (was $CURRENT); staging redeploy triggered" \
+            -d "{\"commitId\":\"$LIVE_COMMIT\"}" "$API/deploys"
+          echo "MIN_SUPPORTED_APP_BUILD is now $NEW_MIN (was $CURRENT); staging redeploy of live commit ${LIVE_COMMIT:0:7} triggered" \
             | tee -a "$GITHUB_STEP_SUMMARY"

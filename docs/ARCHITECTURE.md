@@ -24,8 +24,8 @@ fitness-app/
 │                       # mobile.yml, mobile-release.yml,
 │                       # mobile-staging.yml (Mobile Staging Distribution: manual, or
 │                       # auto-dispatched by Backend CI on contract changes, building
-│                       # only when breaking; tags staging-build-N and raises staging's
-│                       # min build — KAN-142),
+│                       # only when breaking; raises staging's min build, then tags
+│                       # staging-build-N — KAN-142),
 │                       # deploy-server.yml, print-signing-sha.yml,
 │                       # weekly-drift.yml (the only CI cron: an inactivity auto-disable
 │                       # of a scheduled workflow must never take PR CI down with it),

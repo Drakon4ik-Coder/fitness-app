@@ -100,15 +100,19 @@ commit Backend CI has cleared (dispatches can finish out of order) and diffs
 its contract against the one at the newest `staging-build-N` tag with
 `oasdiff breaking`. Not breaking → nothing is built. Breaking → it builds
 and distributes a staging APK whose build number N is that workflow's run
-number, tags the commit `staging-build-N`, then raises the staging
-backend's `MIN_SUPPORTED_APP_BUILD` to N (never lowers it) and redeploys
-staging, so older staging installs hit the update dialog. A manual run
+number, raises the staging backend's `MIN_SUPPORTED_APP_BUILD` to N (never
+lowers it), redeploys the commit already live on staging so the new value
+applies, and only then tags the commit `staging-build-N`, so older staging
+installs hit the update dialog. The tag is the next run's baseline, so it
+moves only after a successful raise: a failed raise is retried by the next
+breaking-change run instead of being lost. A manual run
 with **force update** ticked does the same for breaks oasdiff can't see
 (same schema, changed meaning). A manual run without it always distributes;
 started from `develop` it also tags, and raises the minimum only if its
 contract is breaking against the newest tag (once its tag replaces that
 baseline, no later run could see the break). Runs started from any other
-branch distribute only: no tag, no raise. On staging builds the dialog opens the
+branch distribute only: no tag, no raise, and **force update** on one
+fails the run instead of being silently ignored. On staging builds the dialog opens the
 Firebase App Distribution invite link baked in at build time
 (`STAGING_UPDATE_URL`); without a valid link it shows no button and tells
 testers to open the Firebase App Tester app or their latest invite email.
