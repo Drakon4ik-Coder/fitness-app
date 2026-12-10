@@ -44,6 +44,8 @@ def _open_bounded(raw: bytes) -> Image.Image:
     # Image.open has parsed only the header here, so this rejects a bomb
     # before verify()/convert() let any decoder allocate the bitmap.
     width, height = img.size
+    if width <= 0 or height <= 0:
+        raise ValueError(_INVALID)
     if width * height > MAX_IMAGE_PIXELS:
         raise ValueError(_TOO_LARGE)
     return img
@@ -71,13 +73,14 @@ def validate_and_normalize_image(raw: bytes, declared_ct: str) -> bytes:
         # resized with nearest-neighbour instead of LANCZOS.
         img = img.convert("RGB")
         img.thumbnail((MAX_IMAGE_EDGE, MAX_IMAGE_EDGE), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        img.save(out, format="JPEG", quality=85, optimize=True)
     except Exception as exc:
         # verify() does not decode pixel data (e.g. a truncated JPEG passes
-        # it), so a broken body can still fail here; that is a bad upload, not
-        # a server error.
+        # it), and the encoder can still refuse a degenerate bitmap, so a
+        # broken body can fail anywhere here; that is a bad upload, not a
+        # server error.
         raise ValueError(_INVALID) from exc
-    out = io.BytesIO()
-    img.save(out, format="JPEG", quality=85, optimize=True)
     return out.getvalue()
 
 

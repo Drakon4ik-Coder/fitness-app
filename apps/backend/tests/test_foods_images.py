@@ -198,3 +198,27 @@ def test_formats_outside_the_allowlist_are_not_parsed(fmt: str) -> None:
 
     with pytest.raises(ValueError, match="^File is not a valid image.$"):
         validate_and_normalize_image(buf.getvalue(), "image/png")
+
+
+@pytest.mark.parametrize("size", [(10, 0), (0, 10)])
+def test_zero_dimension_image_rejected_as_invalid(size: tuple[int, int]) -> None:
+    # A header-only PNG with a zero edge passes verify/convert/thumbnail and
+    # only fails inside the JPEG encoder; that must be a 400, not a 500.
+    with pytest.raises(ValueError, match="^File is not a valid image.$"):
+        validate_and_normalize_image(_png_header_only(*size), "image/png")
+
+
+def test_encoder_failure_is_a_bad_upload_not_a_server_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Whatever slips past verify() and decoding (e.g. a degenerate bitmap
+    # libjpeg refuses) must still surface as the invalid-image ValueError.
+    raw = _make_jpeg((8, 8))
+
+    def failing_save(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        raise OSError("encoder error -2")
+
+    monkeypatch.setattr(Image.Image, "save", failing_save)
+
+    with pytest.raises(ValueError, match="^File is not a valid image.$"):
+        validate_and_normalize_image(raw, "image/jpeg")
