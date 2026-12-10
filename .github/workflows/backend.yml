@@ -170,10 +170,65 @@ jobs:
           echo "Comparing against $TAG"
           git show "$TAG:contracts/openapi.yaml" > /tmp/released-openapi.yaml
           echo "found=true" >> "$GITHUB_OUTPUT"
+      # On develop pushes a break only warns (KAN-142): Render's "deploy
+      # after checks pass" would otherwise hold staging back forever, and
+      # staging copes with breaks by force-updating its installs (see
+      # staging-update-trigger). Step-level, not job-level, so the job's
+      # check run stays green. PRs (incl. the develop→main release train)
+      # and main still block: prod must stay compatible with released apps.
       - name: Breaking-change check (oasdiff)
         if: steps.released.outputs.found == 'true'
+        continue-on-error: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        env:
+          DEVELOP_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
         run: |
-          docker run --rm \
+          if docker run --rm \
             -v /tmp/released-openapi.yaml:/base.yaml:ro \
             -v "$GITHUB_WORKSPACE/contracts/openapi.yaml":/revision.yaml:ro \
-            tufin/oasdiff breaking /base.yaml /revision.yaml --fail-on ERR
+            tufin/oasdiff breaking /base.yaml /revision.yaml --fail-on ERR; then
+            exit 0
+          fi
+          if [ "$DEVELOP_PUSH" = true ]; then
+            echo "::warning title=Breaking API change::contracts/openapi.yaml breaks compatibility with the last release. Informational on develop (staging force-updates its installs); the develop→main release PR will block on it."
+          fi
+          exit 1
+
+  # Breaking contract changes on develop deploy to staging straight away, so
+  # staging installs need a matching build and a raised minimum (KAN-142).
+  # Only the cheap "did the contract change" filter lives here; the
+  # breaking verdict runs inside Mobile Staging Distribution's queued
+  # concurrency group, so quick successive merges collapse into one build.
+  # Dispatch rather than workflow_call: the staging build number is that
+  # workflow's own run_number and must stay monotonic.
+  staging-update-trigger:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    needs: [test, contract-compat]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # `before` can be any number of commits back
+          persist-credentials: false
+      - name: Dispatch Mobile Staging Distribution when the contract changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # An all-zero or unknown `before` (new branch, force-push) means
+          # the push's range is unknowable; dispatch and let the staging
+          # workflow's own oasdiff verdict decide.
+          if ! [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] || [[ "$BEFORE" =~ ^0+$ ]] \
+            || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "push range unknown; dispatching"
+          elif git diff --quiet "$BEFORE" "$SHA" -- contracts/openapi.yaml; then
+            echo "contracts/openapi.yaml unchanged; nothing to dispatch"
+            exit 0
+          fi
+          gh workflow run mobile-staging.yml --ref develop -f mode=auto -f sha="$SHA"
+          echo "Dispatched Mobile Staging Distribution (auto) for $SHA" >> "$GITHUB_STEP_SUMMARY"
