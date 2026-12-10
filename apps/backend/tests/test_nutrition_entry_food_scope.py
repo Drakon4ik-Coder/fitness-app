@@ -157,6 +157,7 @@ def test_can_log_global_own_custom_and_own_soft_deleted_custom_food() -> None:
 
 
 @pytest.mark.django_db
+@pytest.mark.integration
 def test_serializer_fails_closed_without_authenticated_request() -> None:
     _, user_b = _client("bob-closed@example.com")
     global_food = _global_food("global-closed-1")
