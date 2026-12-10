@@ -1141,6 +1141,59 @@ void main() {
       expect(logged, isEmpty);
     });
 
+    test(
+      'deleting the entry a rejected create returned leaves nothing',
+      () async {
+        // The today page's copy undo deletes every entry the copy returned,
+        // including one whose create was rejected (and purged) in createEntry's
+        // own push: it must not leave an orphan tombstone or a doomed delete.
+        await seedToday();
+        rejectCreates();
+        final returned = await logLunch();
+        expect(returned.id, 0);
+        final uuid = returned.uuid!;
+
+        expect(await repo.deleteEntry(returned), isTrue);
+
+        expect(store.entries.containsKey(uuid), isFalse);
+        expect(store.outbox, isEmpty);
+        expect(api.deleteCalls, 0);
+        expect(await repo.pendingSyncCount(), 0);
+      },
+    );
+
+    test('an entry with a server id but no row is still deleted', () async {
+      // Only a server-less entry counts as already gone: one the server holds
+      // is tombstoned and its delete replayed even with no local row (KAN-28).
+      await seedToday();
+      final uuid = 'server-only';
+      api.serverEntries[uuid] = _serverEntry(uuid: uuid, id: 502);
+      final entry = NutritionEntry(
+        id: 502,
+        uuid: uuid,
+        mealType: 'lunch',
+        consumedAt: DateTime(today.year, today.month, today.day, 13).toUtc(),
+        quantityG: 100,
+        kcal: 150,
+        foodItem: makeTestFood(backendId: 7),
+      );
+      expect(store.entries.containsKey(uuid), isFalse);
+
+      api.offline = true;
+      expect(await repo.deleteEntry(entry), isTrue);
+      expect(store.entries[uuid]!.deleted, isTrue);
+      expect(store.outbox.map((op) => (op.kind, op.entryUuid)), [
+        ('delete', uuid),
+      ]);
+
+      api.offline = false;
+      await repo.pushOutbox();
+
+      expect(api.deleteCalls, 1);
+      expect(api.serverEntries[uuid], isNull); // tombstoned server-side
+      expect(store.outbox, isEmpty);
+    });
+
     test('pendingSyncCount drops to 0 once the create is purged', () async {
       await seedToday();
       api.offline = true;

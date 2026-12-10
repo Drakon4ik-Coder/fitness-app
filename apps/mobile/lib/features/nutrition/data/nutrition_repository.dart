@@ -227,7 +227,16 @@ class NutritionRepository {
     }
     final nowUtc = _now();
     final purged = await _store.inTransaction((txn) async {
-      final current = await txn.readEntry(uuid) ?? _toStoredEntry(entry);
+      final local = await txn.readEntry(uuid);
+      if (local == null && entry.id == 0) {
+        // No row and no server id: the entry was already purged everywhere —
+        // a create the server definitively rejected (createEntry still hands
+        // back its optimistic copy), or an earlier never-synced cancel. The
+        // server never had it, so a tombstone would only queue a delete that
+        // can never succeed and hold the pending count up until it 404s.
+        return true;
+      }
+      final current = local ?? _toStoredEntry(entry);
       final neverSynced = current.serverId == null && await txn.hasOpsFor(uuid);
       if (neverSynced) {
         // The create is still queued — cancel the whole life of the entry.
