@@ -59,7 +59,8 @@
 #        limited to develop; secret RENDER_API_KEY, variable
 #        RENDER_STAGING_SERVICE_ID (srv-…). Only raise-min-build uses it.
 #   8. Run this workflow once by hand from develop after setup: auto mode has
-#      no baseline (and builds nothing) until the first staging-build-N tag.
+#      no baseline (and builds nothing unless force_update is ticked) until
+#      the first staging-build-N tag.
 
 name: Mobile Staging Distribution
 

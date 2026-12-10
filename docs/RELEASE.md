@@ -113,7 +113,8 @@ Firebase App Distribution invite link baked in at build time
 (`STAGING_UPDATE_URL`); without a valid link it shows no button and tells
 testers to open the Firebase App Tester app or their latest invite email.
 Until a first manual run has created a `staging-build-*` tag there is no
-baseline and auto mode builds nothing (setup: `docs/OPERATIONS.md`).
+baseline, and auto mode builds nothing unless **force update** is ticked
+(setup: `docs/OPERATIONS.md`).
 Render deploys the breaking backend as soon as CI passes while the APK
 takes ~10 min, so in that window old staging installs talk to the new API
 unblocked; that is accepted for staging. Prod's `MIN_SUPPORTED_APP_BUILD`

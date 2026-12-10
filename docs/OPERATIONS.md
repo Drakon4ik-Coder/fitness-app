@@ -103,7 +103,8 @@ leave one red. The flow, and why prod is left alone, is in `docs/RELEASE.md`
 3. Seed the baseline: run **Mobile Staging Distribution** by hand from
    `develop` once after the KAN-142 merge. Its `staging-build-N` tag is
    what auto mode diffs against; until it exists, breaking changes build
-   nothing ("no staging baseline yet").
+   nothing ("no staging baseline yet"). The one exception is a run with
+   **force update** ticked, which always builds and raises.
 4. Rotate the Render key if it is ever exposed: Render API keys are
    account-wide, so it can manage every service in the Render account, not
    just staging.
