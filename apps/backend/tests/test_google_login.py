@@ -162,8 +162,9 @@ def test_google_login_rejects_deactivated_account() -> None:
 @pytest.mark.integration
 def test_claim_skips_row_verified_since_the_unlocked_read() -> None:
     # The view decides to claim from an unlocked read; if a password reset
-    # verified the row in between, the owner's new password and sessions are
-    # their own and must survive the stale claim.
+    # verified the row in between, the owner's new password and sessions must
+    # survive the stale claim. Covers the in-transaction re-read only: sqlite
+    # ignores select_for_update, so the lock itself is not exercised here.
     user, seeded = _seed_account("race@example.com", email_verified=False)
     stale = get_user_model().objects.get(pk=user.pk)
     user.set_password("N3wOwnerPass!word")
@@ -181,24 +182,23 @@ def test_claim_skips_row_verified_since_the_unlocked_read() -> None:
 
 @pytest.mark.django_db
 @pytest.mark.integration
-def test_google_login_verifies_staff_row_without_stripping_password() -> None:
-    # createsuperuser leaves the email unverified; an operator signing into
-    # the app with Google must not lose their Django admin password.
-    admin = get_user_model().objects.create_superuser(
-        email="admin@example.com", password=PASSWORD
-    )
-    record_policy_acceptance(admin)
-    seeded = RefreshToken.for_user(admin)
+def test_google_login_claims_unverified_row_promoted_to_staff() -> None:
+    # A pre-registered row an operator later promoted in the admin still
+    # carries the registrant's password; a staff flag must not exempt it, or
+    # the hijack would come with admin rights.
+    user, seeded = _seed_account("colleague@example.com", email_verified=False)
+    user.is_staff = True
+    user.save(update_fields=["is_staff"])
 
-    with patch(VERIFY, return_value=_claims(email="admin@example.com")):
+    with patch(VERIFY, return_value=_claims(email="colleague@example.com")):
         response = APIClient().post(URL, {"id_token": "x"}, format="json")
 
     assert response.status_code == 200
-    admin.refresh_from_db()
-    assert admin.email_verified is True
-    assert admin.check_password(PASSWORD)
-    assert admin.accepted_policy_version == settings.POLICY_VERSION
-    assert not _is_blacklisted(seeded["jti"])
+    user.refresh_from_db()
+    assert user.email_verified is True
+    assert user.has_usable_password() is False
+    assert _is_blacklisted(seeded["jti"])
+    assert user.accepted_policy_version == ""
 
 
 @pytest.mark.django_db

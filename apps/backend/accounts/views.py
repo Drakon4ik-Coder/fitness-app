@@ -160,20 +160,13 @@ def _claim_unverified_account(user: User) -> None:
     exactly the hijack, so it must never be committed, even part-way.
     """
     with transaction.atomic():
-        # The caller's unverified check ran on an unlocked read. A password
-        # reset or a parallel claim may have verified the row since, and what
-        # it holds now (a password just set, a session just minted, consent
-        # just given) is the owner's own and must survive.
+        # The caller's unverified check ran on an unlocked read. If a password
+        # reset or a parallel claim verified the row since, the password just
+        # set or the session just minted must not be wiped by a stale claim.
+        # No exemption for staff rows: the admin can promote a self-registered
+        # row, so a staff flag says nothing about who set the password.
         locked = User.objects.select_for_update().get(pk=user.pk)
         if locked.email_verified:
-            return
-        if locked.is_staff or locked.is_superuser:
-            # Staff rows come from operators (createsuperuser leaves the email
-            # unverified), never from self-registration, so there is no
-            # unproven registrant to evict, and stripping the password would
-            # lock the operator out of the Django admin.
-            locked.email_verified = True
-            locked.save(update_fields=["email_verified"])
             return
         locked.set_unusable_password()
         locked.email_verified = True
