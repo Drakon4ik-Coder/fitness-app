@@ -128,8 +128,8 @@ if j.get("denied_actions"):
     print("DENIED ACTIONS:", ", ".join(d.get("display_name", d.get("action", "?")) for d in j["denied_actions"]))
 notes = [l for l in raw.splitlines() if l.strip() and not l.strip().startswith("{")]
 if notes: print("agy notes:", " | ".join(notes)[:1000])
-print("\n" + (j.get("response") or "(empty response)").strip())
-ok = j.get("status") == "SUCCESS" and j.get("response") and not j.get("denied_actions")
+print("\n" + ((j.get("response") or "").strip() or "(empty response)"))
+ok = j.get("status") == "SUCCESS" and (j.get("response") or "").strip() and not j.get("denied_actions")
 sys.exit(0 if ok else 1)
 EOF
 RC=$?
@@ -138,7 +138,7 @@ if [[ $MODE == edit && $RC -ne 0 ]]; then
   # A failed run must not look integrable: leave its partial edits uncommitted.
   echo -e "\n== run failed; nothing committed, worktree kept for inspection =="
   echo "worktree: $WT"
-  echo "cleanup: git worktree remove --force \"$WT\" && git branch -D $BRANCH"
+  echo "cleanup: git -C \"$TOP\" worktree remove --force \"$WT\" && git -C \"$TOP\" branch -D $BRANCH"
 elif [[ $MODE == edit ]]; then
   # stage agy's changes, but never build/dependency junk (for repos without a .gitignore)
   git -C "$WT" add -A -- . \
@@ -155,9 +155,9 @@ elif [[ $MODE == edit ]]; then
     echo -e "\n== changes committed on branch $BRANCH (base ${BASE:0:8}) =="
     echo "worktree: $WT"
     git -C "$TOP" diff --stat "$BASE" "$BRANCH"
-    echo "review:  git diff $BASE $BRANCH"
-    echo "apply:   git merge --squash $BRANCH"
-    echo "cleanup: git worktree remove --force \"$WT\" && git branch -D $BRANCH"
+    echo "review:  git -C \"$TOP\" diff $BASE $BRANCH"
+    echo "apply:   git -C \"$TOP\" merge --squash $BRANCH"
+    echo "cleanup: git -C \"$TOP\" worktree remove --force \"$WT\" && git -C \"$TOP\" branch -D $BRANCH"
   fi
 fi
 exit $RC
