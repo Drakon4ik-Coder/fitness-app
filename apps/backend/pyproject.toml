@@ -108,6 +108,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_nutrition_day_log.py",
     "tests/test_nutrition_day_timezone.py",
     "tests/test_nutrition_entry_edit.py",
+    "tests/test_nutrition_entry_food_scope.py",
     "tests/test_nutrition_meal_times.py",
     "tests/test_nutrition_meal_times_cache.py",
     "tests/test_nutrition_mutation_gaps.py",
