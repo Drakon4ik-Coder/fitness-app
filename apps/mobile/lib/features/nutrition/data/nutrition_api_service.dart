@@ -110,6 +110,15 @@ class MealTimeStat {
   final int sampleCount;
 }
 
+/// [grams] at the server's precision. The server stores `quantity_g` as a
+/// 2-decimal Decimal and answers 400 to any value with more places. Grams
+/// computed on device (the raw-weight yield factor, piece counts) routinely
+/// carry more, and a 400 on a queued create purges the local row (KAN-148) —
+/// so an excess thousandth of a gram would silently delete the meal. The
+/// repository rounds when it writes, so the local row matches what the server
+/// will store; the wire rounds again to cover ops queued before this existed.
+double roundQuantityG(double grams) => double.parse(grams.toStringAsFixed(2));
+
 class NutritionApiService {
   NutritionApiService({
     required String accessToken,
@@ -195,7 +204,7 @@ class NutritionApiService {
         data: {
           'food_item_id': foodItemId,
           'meal_type': mealType,
-          'quantity_g': quantityG,
+          'quantity_g': roundQuantityG(quantityG),
           // Send the true UTC instant (Z-suffixed). The server stores UTC and
           // converts back to the user's reported timezone for day grouping and
           // meal-time stats — so callers pass a local DateTime and we normalize.
@@ -240,7 +249,7 @@ class NutritionApiService {
       final response = await _dio.patch<Map<String, dynamic>>(
         path,
         data: {
-          if (quantityG != null) 'quantity_g': quantityG,
+          if (quantityG != null) 'quantity_g': roundQuantityG(quantityG),
           if (mealType != null) 'meal_type': mealType,
           if (clientUpdatedAt != null)
             'client_updated_at': clientUpdatedAt.toUtc().toIso8601String(),
