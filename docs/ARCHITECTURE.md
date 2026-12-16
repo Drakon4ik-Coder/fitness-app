@@ -87,7 +87,7 @@ Root URLconf: `config/urls.py`
 - `FoodIngestView` — import a food from OpenFoodFacts
 - `CustomFoodView`, `CustomFoodDetailView` — owner-scoped custom foods (upsert by client UUID)
 - `FoodCheckView` — barcode/content-hash freshness check
-- `FoodImageUploadView` — multipart image upload for a food item
+- `FoodImageUploadView` — multipart image upload for a food item (shared foods + the caller's own live foods only; uniform 404 otherwise; see "Uploaded images" below)
 
 `nutrition/views.py`
 - `MealEntryCreateView` — log a meal (idempotent on `client_uuid`; a re-create carrying a `client_updated_at` newer than the entry's tombstone resurrects it in place — the undo path for swipe-to-delete, KAN-39)
@@ -278,6 +278,30 @@ writes, volume loss) are healed by
 `manage.py repair_food_images [--dry-run]`: it resets the image bookkeeping
 so serializers fall back to the original source `image_url` and clients can
 re-upload.
+
+Upload rules (KAN-149, `FoodImageUploadView` + `foods/images.py` +
+`foods/upload_limits.py`):
+- **Access:** only shared catalog foods (`owner` null) and the caller's own
+  non-deleted foods; anything else is the same `404 Not found.` A shared
+  food accepts only a first image or a repair (no file / `failed`); once it
+  has a working image, uploads answer 200 with the current state and write
+  nothing (only promotion changes shared data). "Working" is the row state
+  (`images_ok`), not a disk probe: a lost media file is healed by
+  `repair_food_images`, never by letting uploads overwrite shared rows.
+- **Limits:** `MaxSizeUploadHandler` (installed for this view only) refuses
+  a declared Content-Length over 5 MB + 64 KB and cuts the stream once file
+  bytes pass 5 MB, so nothing larger reaches temp files; Render has no proxy
+  limit in front of Django. This relies on WSGI (gunicorn): under ASGI the
+  whole body is spooled before any upload handler runs, so a move to ASGI
+  needs a server-level body limit. Only the JPEG/PNG/WebP decoders may parse
+  an upload; decoding rejects headers over 40M pixels before any pixel is
+  decoded, and stored images are downscaled to a 1024 px longest edge
+  (JPEG q85).
+- **Ordering:** the body is parsed and decoded outside any transaction; the
+  new file is saved under a fresh name, then the row is re-checked under
+  `select_for_update()` and updated, and the old file is deleted only in
+  `transaction.on_commit`. File storage is not transactional, so this order
+  is what keeps a row from pointing at a deleted file.
 
 ### FatSecret — proxied through the backend (KAN-67)
 
