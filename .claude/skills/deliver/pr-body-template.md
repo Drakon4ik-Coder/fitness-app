@@ -10,9 +10,12 @@ Delete these comments.
 <2–4 sentences: what the user can now do / what changed, and the single
 thing the reviewer most needs to look at.> Jira: [KAN-<n>](<site url from getAccessibleAtlassianResources>/browse/KAN-<n>)
 
+**Safe to merge:** <yes, at `<sha>` after <r> review rounds (Carbon high + Opus 5.5 high) / not yet: why>
+
 ## Problem
 
-<The original idea in plain words, why it matters, and the scope agreed in
+<The intent: what the user wants to achieve and the problem behind it (the
+ticket's Intent section, or Goal and Original idea on older tickets), why it matters, and the scope agreed in
 grooming. List what is explicitly out of scope.>
 
 ## Solution
@@ -53,8 +56,8 @@ sentences.>
 
 ### Review and security findings
 
-Every issue found by Claude's per-subtask review, the `code-review` pass and
-the security review. Verdict is one of: **Fixed**, **False positive**
+Every issue found by Claude's per-subtask review, the Carbon and Opus branch
+reviews (all rounds) and the security review. Verdict is one of: **Fixed**, **False positive**
 (with why), **Accepted risk** (with the rationale and who decided), or
 **Open**.
 
@@ -62,8 +65,8 @@ the security review. Verdict is one of: **Fixed**, **False positive**
 |---|---|---|---|---|---|---|
 | S1 | high | security-review | `file:line` | <e.g. any logged-in user could read another user's entries by id> | Fixed | `<sha>` + test `test_name` |
 | R1 | medium | Claude review | `file:line` | <...> | Fixed | `<sha>` |
-| C1 | low | code-review | `file:line` | <...> | False positive — <why> | — |
-| S2 | low | Claude security pass | `file:line` | <...> | Accepted risk — <rationale; decided by Claude during delivery / user in grooming> | follow-up <ticket or "none"> |
+| C1 | low | Carbon, round 1 | `file:line` | <...> | False positive — <why> | — |
+| S2 | low | Claude security pass | `file:line` | <...> | Accepted risk — <rationale; decided by user in grooming, or by Claude if low> | follow-up <ticket or "none"> |
 
 Open items: <none / list with reason>.
 

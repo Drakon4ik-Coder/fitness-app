@@ -1,0 +1,2 @@
+# Shell scripts run under bash on every machine; CRLF breaks them.
+*.sh text eol=lf

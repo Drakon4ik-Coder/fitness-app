@@ -61,9 +61,12 @@ Mobile deps: `cd apps/mobile && flutter pub get`.
 - **Commits:** one-line messages, on feature branches (`features/...`). Do
   not open PRs unless asked (invoking `/deliver` counts as asking).
 - **Idea → PR pipeline:** ideas land in Jira KAN as To Do → `/groom KAN-<n>`
-  (interactive: scope, questions, Subtasks, label `groomed`, Planned next) →
-  `/deliver` (Gemini writes via `delegate-gemini`, Claude Opus reviews and
-  decides, then code + security review, PR into `develop`, In Review, then
+  (interactive: Claude restates the goal via `in-your-own-words` and the user
+  confirms it, then scope, questions, Subtasks, label `groomed`, Planned
+  next) → `/deliver` (Gemini Neon medium writes via `delegate-gemini`, Claude
+  Opus gates each diff, then Gemini Carbon high and Opus 5.5 high both review
+  the branch, fixes are delegated, and that repeats until it is safe to
+  merge; PR into `develop`, In Review, then
   follow-through: Auto-fix on, every review comment (bots included) fixed
   or answered and resolved, conflicts merged away). See
   `.claude/skills/groom` and `.claude/skills/deliver`; run state lives in the
@@ -90,6 +93,25 @@ Mobile deps: `cd apps/mobile && flutter pub get`.
   tests; new endpoints get API tests. Main screens have golden screenshot
   tests (`apps/mobile/test/goldens/`); an intended UI change regenerates
   them via the `update-goldens` PR label (see `docs/DEVELOPMENT.md`).
+
+## Working with the owner
+
+- **Explain as you go.** The owner is learning this codebase: with every
+  change, walk through what it does, why it's built that way, the concept
+  behind it and the trade-offs, with examples from this code.
+- **Quality thresholds follow industry defaults** (coverage: 80% of changed
+  lines, 80% overall, 60% per file). Cite the common default when proposing a
+  new one.
+- **No real users yet** (as of 2026-12): don't add backfills or compatibility
+  shims for existing prod data unless asked. Remove this line at launch.
+
+## Machines
+
+The workflow runs on a Windows PC and a Linux server. Everything
+shared lives in this repo (`CLAUDE.md`, `.claude/skills/`), so `git pull` is
+the sync. Don't keep a personal copy of a repo skill in `~/.claude/skills`: it
+overrides the repo's. Logins (`claude`, `agy`, `gh`) and Claude's memory are
+per machine, so a rule both need belongs in this file.
 
 ## Gotchas
 
@@ -125,7 +147,7 @@ that must not drift:
    the worker's process. agy's deny rules aren't enforced, and the worker runs
    as your user, with your network, `gh`/git credentials and environment, so
    AGENTS.md's "no pushes, no Jira, no external systems" is a request, not a
-   control. There is no real sandbox on this machine (no Docker), so the
+   control. The worker isn't sandboxed on any of our machines, so the
    compensating controls are: `delegate.sh` starts agy with git pushes
    rewritten to a dead transport, git credential helpers cleared and `gh`
    logged out (env-level guards against accidents, which a deliberate process
@@ -137,7 +159,12 @@ that must not drift:
    a known gap.
 3. The worker's handoff is a claim, not proof: Claude reads the full diff and
    re-runs the checks itself before squash-merging.
-4. At most two review/fix rounds per subtask. A disagreement Claude can't
+4. At most two review/fix rounds per subtask. The whole-branch review then
+   loops until Carbon and Opus have both reviewed the same commit with no real
+   critical/high/medium finding open, `make check` is green, and the branch
+   meets every acceptance criterion and the ticket's intent; any later
+   commit voids that verdict, and after five rounds the ticket is blocked
+   rather than waved through. A disagreement Claude can't
    settle from the code is decided by Claude and logged with both positions;
    a new product question blocks the ticket instead of being guessed.
 5. Claude owns commits, pushes, pull requests, Jira transitions/comments and
