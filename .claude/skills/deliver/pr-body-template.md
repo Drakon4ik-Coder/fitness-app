@@ -15,7 +15,7 @@ thing the reviewer most needs to look at.> Jira: [KAN-<n>](<site url from getAcc
 ## Problem
 
 <The intent: what the user wants to achieve and the problem behind it (the
-ticket's Intent section), why it matters, and the scope agreed in
+ticket's Intent section, or Goal and Original idea on older tickets), why it matters, and the scope agreed in
 grooming. List what is explicitly out of scope.>
 
 ## Solution

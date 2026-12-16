@@ -11,10 +11,12 @@ The user has two separate pools: Antigravity's Gemini quota and their Claude quo
 
 ```bash
 S="$(git rev-parse --show-toplevel)/.claude/skills/delegate-gemini/delegate.sh"
-bash "$S" -d <dir> "<brief>"                       # ask mode: answer only, may read files
-bash "$S" -M edit -d <repo> "<brief>"              # edit mode: changes land on branch agy/<id>
-bash "$S" -M edit -t 1800 -d <repo> -f brief.md      # longer job, brief from a file
+bash "$S" -d <dir> -f brief.md                     # ask mode: answer only, may read files
+bash "$S" -M edit -d <repo> -f brief.md            # edit mode: changes land on branch agy/<id>
+bash "$S" -M edit -t 1800 -d <repo> -f brief.md    # longer job
 ```
+
+Write the brief to a file and pass it with `-f`. Text typed into the command line goes through the shell first, so a `$(...)`, backtick or quote copied from a ticket or review would run on this machine.
 
 Use the script from your own checkout, never from a worker's worktree, where a worker could have edited it. Every file a brief needs read must sit inside `-d`: headless agy cancels the whole run on a read outside it.
 
@@ -44,9 +46,9 @@ Never put secrets, tokens or personal data in a brief.
 - **edit mode:** the script prints the branch, worktree and diff stat. Then:
   1. Read the full diff: `git diff <base> agy/<id>`.
   2. Run the tests yourself, in the worktree or after applying.
-  3. Apply it with `git merge --squash agy/<id>` (or cherry-pick), fix anything off, then clean up the worktree and branch with the command the script printed.
+  3. Apply it with `git merge --squash agy/<id>`, fix anything off, then clean up the worktree and branch with the command the script printed.
   4. If it's wrong, either send a sharper brief or do it yourself. Don't loop more than twice.
-- Exit code 1, an empty response, or `DENIED ACTIONS` means the run failed. Read the agy notes in the output.
+- Any non-zero exit, an empty response, or `DENIED ACTIONS` means the run failed. Read the agy notes in the output.
 - Tell the user which parts Gemini did, so they can see where the quota went.
 
-Notes: edit mode lets agy run any shell command, and agy's deny rules were not enforced in testing. The worktree isolates files only; the worker runs as the user. The script therefore starts agy with env-level guards: every git push URL (https, http, ssh, scp-style) is rewritten to a dead `blocked://` transport, git credential helpers are cleared with prompting off, and `gh` gets an empty config dir and no token env, so it is logged out. These stop accidents, not a determined process (it could unset them), and network stays open for dependency installs, so still: no secrets in briefs, repo-local work only, and check after a run that nothing outside the worktree changed. A worker can't fetch private remotes either; it doesn't need to. Only use edit mode in git repos. Quota can be checked by the user with `/usage` inside interactive `agy`.
+Notes: edit mode lets agy run any shell command, and agy's deny rules were not enforced in testing. The worktree isolates files only; the worker runs as the user. The script therefore starts agy with env-level guards: every git push URL (remote or local path) is rewritten to a dead `blocked://` transport, git credential helpers are cleared with prompting off, and `gh` gets an empty config dir and no token env, so it is logged out. These stop accidents, not a determined process (it could unset them), and network stays open for dependency installs, so still: no secrets in briefs, repo-local work only, and check after a run that nothing outside the worktree changed. Fetches are not blocked: the worker can still read private remotes through the user's SSH keys. Only use edit mode in git repos. Quota can be checked by the user with `/usage` inside interactive `agy`.

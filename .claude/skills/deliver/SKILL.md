@@ -181,20 +181,19 @@ WHO/REVIEW entries.
 
 ## Phase 3 — Review loop (repeat until safe to merge)
 
-On the feature branch, after all units are committed. Prepare once:
-
-1. **Docs**: if the change altered structure, endpoints or conventions,
-   update `docs/ARCHITECTURE.md` (and `CLAUDE.md` if a rule changed);
-   endpoint/serializer changes need `make backend-contract` output committed.
-2. **Catch up**: `git fetch origin`, then `git merge origin/develop` (merge,
-   never rebase: no force-push), so the reviewers see what will actually
-   land. Resolve conflicts by keeping both intents: develop's change and this
-   ticket's.
+On the feature branch, after all units are committed, catch up first:
+`git fetch origin`, then `git merge origin/develop` (merge, never rebase: no
+force-push), so the reviewers see what will actually land. Resolve conflicts
+by keeping both intents: develop's change and this ticket's.
 
 Then run rounds. Each round reviews the **whole** branch diff, not only the
 last fixes, because a fix can break something that was fine before.
 
-**a. Check** — `make check` in the feature worktree. Fix failures through
+**a. Docs and checks** — every round, because fixes can change these too: if
+the branch altered structure, endpoints or conventions, update
+`docs/ARCHITECTURE.md` (and `CLAUDE.md` if a rule changed); endpoint/
+serializer changes need `make backend-contract` output. Commit that, then run
+`make check` in the feature worktree. Fix failures through
 step d before spending a review on them. Local tests use sqlite, so
 Postgres-only migrations aren't covered: where `docker info` works, prove them
 against a throwaway Postgres container, otherwise note that CI must.
@@ -271,11 +270,10 @@ missing**.
 
 ## Phase 4 — Open the PR (review gate)
 
-1. `git fetch origin`. If develop moved since the Phase 3 catch-up, merge it
-   again and re-run `make check`; otherwise the PR may be born `CONFLICTING`.
-   If the merge had conflicts, or develop's new commits touch files this
-   branch changes, the safe-to-merge verdict is void: run another Phase 3
-   round.
+1. `git fetch origin`. If develop moved since the Phase 3 catch-up, merge it,
+   or the PR may be born `CONFLICTING`. The merge commit is a new HEAD that
+   nobody reviewed, so the safe-to-merge verdict is void, conflicts or not:
+   run another Phase 3 round before pushing.
 2. Push the branch (`git push -u origin <branch>`; never force-push).
 3. Write `<run-dir>/pr-body.md` from `pr-body-template.md` in this skill's
    folder, filled from the ticket and the ledger. Every section must be

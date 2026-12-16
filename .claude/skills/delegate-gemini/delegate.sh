@@ -59,7 +59,7 @@ case $MODE in
     REL=$(git -C "$DIR" rev-parse --show-prefix)
     BASE=$(git -C "$TOP" rev-parse HEAD) || { echo "delegate: repo has no commits" >&2; exit 2; }
     BRANCH="agy/$ID"
-    WT="$(cd "$(git -C "$TOP" rev-parse --git-common-dir)" && pwd)/agy-worktrees/$ID"
+    WT="$(git -C "$TOP" rev-parse --path-format=absolute --git-common-dir)/agy-worktrees/$ID"
     git -C "$TOP" worktree add -q -b "$BRANCH" "$WT" "$BASE" || exit 4
     WORKDIR="$WT/$REL"
     AGY_MODE="accept-edits"
@@ -79,8 +79,9 @@ $TASK"
 # user's git credentials or act on GitHub through gh. These are env-level guards
 # against accidents, not a sandbox: a worker that deliberately unsets them still
 # can. Network stays open on purpose (pub get / poetry install need it).
-#  - every push URL scheme is rewritten to blocked:// (no such transport), which
-#    also covers `git push <explicit-url>`, not just the origin remote
+#  - every push URL is rewritten to blocked:// (no such transport). The empty
+#    prefix matches all of them: https, ssh, git://, file:// and local paths,
+#    given explicitly or through a remote
 #  - git credential helpers are reset and prompting is off, so nothing reaches
 #    the user's stored credentials
 #  - gh gets an empty config dir and no token env, so it is logged out
@@ -89,12 +90,9 @@ run_agy() { # $1 = model; prints raw output to $OUT
   ( cd "$WORKDIR" || exit 1
     unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
     export GH_CONFIG_DIR="$GUARD_DIR" GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never \
-      GIT_CONFIG_COUNT=5 \
-      GIT_CONFIG_KEY_0=url.blocked://.pushInsteadOf GIT_CONFIG_VALUE_0=https:// \
-      GIT_CONFIG_KEY_1=url.blocked://.pushInsteadOf GIT_CONFIG_VALUE_1=http:// \
-      GIT_CONFIG_KEY_2=url.blocked://.pushInsteadOf GIT_CONFIG_VALUE_2=ssh:// \
-      GIT_CONFIG_KEY_3=url.blocked://.pushInsteadOf GIT_CONFIG_VALUE_3=git@ \
-      GIT_CONFIG_KEY_4=credential.helper GIT_CONFIG_VALUE_4=
+      GIT_CONFIG_COUNT=2 \
+      GIT_CONFIG_KEY_0=url.blocked://.pushInsteadOf GIT_CONFIG_VALUE_0= \
+      GIT_CONFIG_KEY_1=credential.helper GIT_CONFIG_VALUE_1=
     agy -p "$FULL_PROMPT" --model "$1" --output-format json \
       --mode "$AGY_MODE" --settings "$SETTINGS" --print-timeout "${TIMEOUT}s" ) >"$OUT" 2>&1
 }
@@ -106,7 +104,7 @@ run_agy "$MODEL"
 
 if [[ $NOFALLBACK -eq 0 && $MODEL == gemini* ]] \
    && grep -qiE 'quota|rate.?limit|exhaust|resource_exhausted|429|usage limit' "$OUT" \
-   && ! grep -q '"status":"SUCCESS"' "$OUT"; then
+   && ! grep -qE '"status"[[:space:]]*:[[:space:]]*"SUCCESS"' "$OUT"; then
   echo "delegate: Gemini quota looks exhausted, retrying on $FALLBACK" >&2
   USED="$FALLBACK"; run_agy "$FALLBACK"
 fi
@@ -131,11 +129,17 @@ if j.get("denied_actions"):
 notes = [l for l in raw.splitlines() if l.strip() and not l.strip().startswith("{")]
 if notes: print("agy notes:", " | ".join(notes)[:1000])
 print("\n" + (j.get("response") or "(empty response)").strip())
-sys.exit(0 if j.get("status") == "SUCCESS" and j.get("response") else 1)
+ok = j.get("status") == "SUCCESS" and j.get("response") and not j.get("denied_actions")
+sys.exit(0 if ok else 1)
 EOF
 RC=$?
 
-if [[ $MODE == edit ]]; then
+if [[ $MODE == edit && $RC -ne 0 ]]; then
+  # A failed run must not look integrable: leave its partial edits uncommitted.
+  echo -e "\n== run failed; nothing committed, worktree kept for inspection =="
+  echo "worktree: $WT"
+  echo "cleanup: git worktree remove --force \"$WT\" && git branch -D $BRANCH"
+elif [[ $MODE == edit ]]; then
   # stage agy's changes, but never build/dependency junk (for repos without a .gitignore)
   git -C "$WT" add -A -- . \
     ':(exclude,glob)**/__pycache__/**' ':(exclude,glob)**/*.pyc' \
@@ -146,12 +150,13 @@ if [[ $MODE == edit ]]; then
     git -C "$TOP" worktree remove --force "$WT" && git -C "$TOP" branch -q -D "$BRANCH"
   else
     git -C "$WT" -c user.name="agy subworker" -c user.email="agy@localhost" \
-      commit -q --no-verify -m "agy ($USED): ${TASK:0:60}"
+      commit -q --no-verify -m "agy ($USED): ${TASK:0:60}" \
+      || { echo "delegate: committing the worker's changes failed; worktree kept: $WT" >&2; exit 4; }
     echo -e "\n== changes committed on branch $BRANCH (base ${BASE:0:8}) =="
     echo "worktree: $WT"
     git -C "$TOP" diff --stat "$BASE" "$BRANCH"
     echo "review:  git diff $BASE $BRANCH"
-    echo "apply:   git merge --squash $BRANCH   (or git cherry-pick $BRANCH)"
+    echo "apply:   git merge --squash $BRANCH"
     echo "cleanup: git worktree remove --force \"$WT\" && git branch -D $BRANCH"
   fi
 fi

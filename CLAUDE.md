@@ -161,7 +161,8 @@ that must not drift:
    re-runs the checks itself before squash-merging.
 4. At most two review/fix rounds per subtask. The whole-branch review then
    loops until Carbon and Opus have both reviewed the same commit with no real
-   critical/high/medium finding open and `make check` green; any later
+   critical/high/medium finding open, `make check` is green, and the branch
+   meets every acceptance criterion and the ticket's intent; any later
    commit voids that verdict, and after five rounds the ticket is blocked
    rather than waved through. A disagreement Claude can't
    settle from the code is decided by Claude and logged with both positions;
