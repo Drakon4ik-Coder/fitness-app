@@ -1,6 +1,6 @@
 ---
 name: deliver
-description: Deliver groomed KAN tickets as review-ready PRs - Gemini (via the delegate-gemini skill) writes each Subtask in a disposable worktree, this Claude Opus session reviews every diff and makes the calls, then runs make check, a code review and a security review, fixes what they find, and opens a PR into develop whose body carries everything the user needs to review, including every vulnerability found and how it was fixed, then stays with the PR (bot review comments like cubic, merge conflicts, CI) until checks are green, it is mergeable and every review thread is answered and resolved. Never merges. Use when the user says deliver, build or implement a groomed ticket, work the groomed queue, or invokes /deliver [KAN-<n>]. Step 2 of the idea-to-PR pipeline after /groom.
+description: Deliver groomed KAN tickets as review-ready PRs - Gemini (via the delegate-gemini skill) writes each Subtask in a disposable worktree, this Claude Opus session reviews every diff and makes the calls, then loops make check plus two independent reviews (Gemini Carbon high and Opus 5.5 high) with delegated fixes until the branch is safe to merge, and opens a PR into develop whose body carries everything the user needs to review, including every vulnerability found and how it was fixed, then stays with the PR (bot review comments like cubic, merge conflicts, CI) until checks are green, it is mergeable and every review thread is answered and resolved. Never merges. Use when the user says deliver, build or implement a groomed ticket, work the groomed queue, or invokes /deliver [KAN-<n>]. Step 2 of the idea-to-PR pipeline after /groom.
 ---
 
 # Deliver groomed tickets (spec → PR)
@@ -9,12 +9,24 @@ Pipeline: phone idea (To Do) → `/groom` → **Planned next + `groomed`** →
 `/deliver` (this skill) → **PR into develop, In Review** → user reviews and
 merges.
 
-**Roles.** Gemini (through `~/.claude/skills/delegate-gemini/delegate.sh`,
+**Roles.** Gemini (through the repo's `delegate-gemini` skill,
 edit mode) writes the code. This session — run it on **Claude Opus** — is the
 lead: it writes the briefs, reviews every diff, decides, integrates, commits,
-and owns every external side effect (git push, PR, Jira). Claude only writes
-code itself for small review fixes (≈ under 40 lines) or after Gemini has
-failed twice. Read the `delegate-gemini` skill before the first dispatch.
+and owns every external side effect (git push, PR, Jira). Fixes are delegated
+too: Claude only writes code itself after Gemini has failed twice.
+
+| Job | Model |
+|---|---|
+| All delegated work: units, fixes, retries | `gemini-4-neon-medium` |
+| Branch review, both every round | `gemini-4-carbon-high` and Claude Opus 5.5 at `high` |
+
+Read the `delegate-gemini` skill before the first dispatch.
+Below, `<delegate>` is `.claude/skills/delegate-gemini/delegate.sh` in the
+checkout this session started in, as an absolute path. Never run a feature or
+agy worktree's copy: a worker could have edited it.
+
+This skill runs on more than one machine (a Windows PC and a Linux
+server), so check for tools instead of assuming them.
 
 The user wants to walk away: never stop to ask a question that `/groom`
 already answered (it's in the ticket's Decisions section). A genuinely new
@@ -39,11 +51,11 @@ develop/main, or force-push.
 3. Once per run:
    - `git fetch origin`; require `git merge-base --is-ancestor origin/main origin/develop`
      (develop must contain main), else stop and tell the user.
-   - `command -v agy` and `bash ~/.claude/skills/delegate-gemini/delegate.sh -h`
+   - `command -v agy` and `bash <delegate> -h`
      work.
-   - `gh` is not on the Git Bash PATH. In every Bash command that uses it,
-     start with `GH="/c/Program Files/GitHub CLI/gh.exe"` and call `"$GH"`
-     (shell variables don't persist between Bash calls). `"$GH" auth status`
+   - `gh` may be missing from PATH on Windows. In every Bash command that uses
+     it, start with `GH=$(command -v gh || echo "/c/Program Files/GitHub CLI/gh.exe")`
+     and call `"$GH"` (shell variables don't persist between Bash calls). `"$GH" auth status`
      must pass.
    - Commit identity: if `git config user.email` is empty, commit with
      `-c user.name=… -c user.email=…` copied from
@@ -53,18 +65,26 @@ develop/main, or force-push.
 ## Phase 1 — Set up the ticket
 
 1. Transition the parent to **In Progress**.
-2. Branch `features/kan-<n>-<short-slug>`; worktree as a sibling of the main
+2. **Say what the ticket is for.** Run the `in-your-own-words` skill on the
+   parent: the user's goal and the problem behind it, not a list of the
+   changes. Show it to the user and log it as `INTENT`. Compare it with the
+   ticket's Intent section, which the user confirmed in `/groom`. If they
+   disagree, the ticket's version wins: re-read and restate. Older tickets
+   have no Intent section; check against Goal and Original idea instead. Keep
+   going without waiting for a reply, unless the ticket contradicts itself
+   about the goal (that's a product question, see Failure handling).
+3. Branch `features/kan-<n>-<short-slug>`; worktree as a sibling of the main
    checkout: `git worktree add ../fitness-app-kan-<n> -b <branch> origin/develop`
    (run from the main checkout). If the branch or directory already exists,
    inspect it and resume deliberately — never delete or overwrite it.
-3. Run dir (gitignored): `<main checkout>/.agent-runs/KAN-<n>/`. It holds the
+4. Run dir (gitignored): `<main checkout>/.agent-runs/KAN-<n>/`. It holds the
    briefs, Gemini outputs, review notes and **`ledger.md`** — the running log
    the PR body is built from. Append to the ledger as you go, not at the end:
    - `DECISION` — a call you made that the spec didn't cover, with the reason
    - `REVIEW` — a problem you found in Gemini's work and how it was resolved
    - `FINDING` — every code-review / security finding (Phase 3)
    - `WHO` — which subtask was written by which model, how many rounds
-4. Install deps in the feature worktree only for the stacks the ticket
+5. Install deps in the feature worktree only for the stacks the ticket
    touches: `cd apps/backend && poetry install --no-interaction --no-root --sync`
    (Poetry keys its venv by path, so every new worktree needs this),
    `cd apps/mobile && flutter pub get`. `apps/mobile/pubspec.lock` is tracked
@@ -81,12 +101,12 @@ integrate them one at a time. A ticket with no Subtasks is one unit.
 For each unit:
 
 **a. Brief** — write `<run-dir>/<SUB>.brief.md` (never interpolate ticket
-text into a shell command). It contains: the subtask's Goal / Files /
-Pattern / Verify / Notes verbatim; the parent's acceptance criteria it
+text into a shell command). It contains: the intent from Phase 1.2; the
+subtask's Goal / Files / Pattern / Verify / Notes verbatim; the parent's acceptance criteria it
 covers, Invariants and Security sections; the relevant Decisions; the
 instruction "Follow `AGENTS.md` and `CLAUDE.md`; you are the implementation
 worker, the rules in AGENTS.md about commits, branches and external systems
-apply to you"; setup commands for the stacks touched (as in Phase 1.4);
+apply to you"; setup commands for the stacks touched (as in Phase 1.5);
 and "end with the handoff format from AGENTS.md (Outcome, Acceptance
 criteria, Changes, Verification, Risks and assumptions)".
 
@@ -105,11 +125,12 @@ allowlist stated.
 **b. Dispatch** from the feature worktree's current HEAD:
 
 ```bash
-bash ~/.claude/skills/delegate-gemini/delegate.sh -M edit -m <model> -t 1500 \
+bash <delegate> -M edit -m <model> -t 1500 \
   -d <feature-worktree> -f <run-dir>/<SUB>.brief.md > <run-dir>/<SUB>.r1.out 2>&1
 ```
 
-Model from the subtask (default `gemini-4-hydrogen-high`). Run in the
+Model: always `gemini-4-neon-medium`, even if an older ticket's subtask names
+another one. Run in the
 background; read only the tail of the `.out` file (status line, summary,
 branch/worktree/diff-stat). **Any non-zero exit** (the script uses 1–4),
 an empty response, `DENIED ACTIONS`, or no file changes = failed dispatch;
@@ -146,8 +167,8 @@ Verdict:
   fixes, don't take the answer at face value. A substantive `Disagree` you
   can't settle from the code → you decide, and log the DECISION with both
   positions.
-- **REJECT** (wrong approach) → fresh dispatch with a sharper brief, one
-  model step up (`gemini-4-neon-medium`).
+- **REJECT** (wrong approach) → fresh dispatch with a sharper brief that
+  says what was wrong with the first approach. Same model.
 
 If the script reports the quota fallback, the unit was written by agy's
 Claude Sonnet — log that in WHO. If agy itself is unavailable (not
@@ -158,47 +179,103 @@ Limit: two revise/reject rounds per unit. After that, finish it yourself if
 small, otherwise block the ticket (Failure handling). Log each unit's
 WHO/REVIEW entries.
 
-## Phase 3 — Whole-branch gate
+## Phase 3 — Review loop (repeat until safe to merge)
 
-On the feature branch, after all units are committed:
+On the feature branch, after all units are committed. Prepare once:
 
 1. **Docs**: if the change altered structure, endpoints or conventions,
    update `docs/ARCHITECTURE.md` (and `CLAUDE.md` if a rule changed);
    endpoint/serializer changes need `make backend-contract` output committed.
-2. **`make check`** in the feature worktree. Fix or re-delegate failures.
-   Postgres-only migrations can't run locally (no Docker) — note that CI
-   must prove them.
-3. **Code review**: run the `code-review` skill at `high` on this branch's
-   diff against `origin/develop`.
-4. **Security review**: run the `security-review` skill, then your own pass
-   driven by the ticket's Security section and this checklist: object-level
-   authorization on every new/changed endpoint (user A can't read or write
-   user B's data); input validation and size limits; injection (raw SQL,
-   `extra()`, string-built queries); auth error messages stay vague (rule 9);
-   secrets/PII never logged or committed; rate limiting on new public
-   endpoints and on OFF (rule 11); new dependencies (maintained? needed?);
-   mobile: tokens and personal data only in the existing secure stores,
-   no plaintext HTTP, no debug logging of payloads.
-5. **Triage every finding** into the ledger as `FINDING`: id, severity
-   (critical/high/medium/low), source, file:line, what an attacker or bug
-   could do, verdict (real / false positive + why / accepted risk + why).
-   Fix every real critical/high/medium finding — delegate mechanical fixes to
-   Gemini with a brief per finding, do subtle ones yourself — each with a
-   regression test where feasible, committed as `fix: <finding> (KAN-<n>)`.
-   Lows: fix if cheap, otherwise list them as follow-ups.
-6. Re-run `make check`, `security-review` and the `code-review` skill (at
-   `high`, on the fix commits) — a fix can introduce its own bug. Repeat
-   step 5 at most once more; anything still open goes in the PR body as
-   open, never silently dropped.
+2. **Catch up**: `git fetch origin`, then `git merge origin/develop` (merge,
+   never rebase: no force-push), so the reviewers see what will actually
+   land. Resolve conflicts by keeping both intents: develop's change and this
+   ticket's.
+
+Then run rounds. Each round reviews the **whole** branch diff, not only the
+last fixes, because a fix can break something that was fine before.
+
+**a. Check** — `make check` in the feature worktree. Fix failures through
+step d before spending a review on them. Local tests use sqlite, so
+Postgres-only migrations aren't covered: where `docker info` works, prove them
+against a throwaway Postgres container, otherwise note that CI must.
+
+**b. Two independent reviews of the same HEAD.** Record the SHA. Start Carbon
+first, in the background, and don't read its output until the Opus review is
+written down, so neither steers the other.
+
+- **Gemini Carbon (high).** agy can't run Claude Code's `code-review` skill, so
+  it gets the equivalent method from `carbon-review-brief.md` in this
+  skill's folder. Copy it to `<run-dir>/carbon.r<r>.brief.md` and fill
+  `{{INTENT}}` (Phase 1.2), `{{CRITERIA}}` (the parent's acceptance
+  criteria, Invariants and Security sections) and `{{SETTLED}}` (findings
+  already judged false positive or accepted risk, with the reason; "none" in
+  round 1). The diff goes in a file because it can exceed the Windows
+  command-line limit:
+
+  ```bash
+  mkdir -p <feature-worktree>/.agent-runs
+  git -C <feature-worktree> diff origin/develop...HEAD > <feature-worktree>/.agent-runs/review.diff
+  bash <delegate> -n -m gemini-4-carbon-high -t 3600 \
+    -d <feature-worktree> -f <run-dir>/carbon.r<r>.brief.md > <run-dir>/carbon.r<r>.out 2>&1
+  ```
+
+  `-n` matters: without it an exhausted quota silently swaps Carbon for
+  Sonnet. A non-zero exit, or output without a `VERDICT:` line, is a failed
+  review, not a clean one. Retry once. Expect 10+ minutes even for ~500 lines.
+- **Claude Opus 5.5 (high), in this session.** Run the `code-review` skill at
+  `high` on the branch's diff against `origin/develop`, then the
+  `security-review` skill, then your own pass driven by the ticket's Security
+  section and this checklist: object-level authorization on every new/changed
+  endpoint (user A can't read or write user B's data); input validation and
+  size limits; injection (raw SQL, `extra()`, string-built queries); auth
+  error messages stay vague (rule 9); secrets/PII never logged or committed;
+  rate limiting on new public endpoints and on OFF (rule 11); new
+  dependencies (maintained? needed?); mobile: tokens and personal data only
+  in the existing secure stores, no plaintext HTTP, no debug logging of
+  payloads.
+
+**c. Triage.** Merge duplicates, then log every finding in the ledger as
+`FINDING`: id, round, severity (critical/high/medium/low), source (Carbon /
+Opus / both), file:line, what an attacker or bug could do, verdict (real /
+false positive + why / accepted risk + why). A reviewer's finding is a
+claim: confirm it in the code before acting on it, and don't dismiss one
+because the other reviewer missed it. Only the user can accept a risk at
+medium or above, in the ticket's Decisions; otherwise it stays open. Also
+check the branch against the intent from Phase 1.2: clean code that misses
+the goal is a blocking finding.
+
+**d. Delegate the fixes.** One brief for the round's real findings (split it
+only if they touch disjoint files), listing for each: file:line, trigger,
+what done looks like, and the regression test to add where feasible. Include
+cheap lows here. Dispatch to `gemini-4-neon-medium` and gate the result
+exactly as in Phase 2 b–c. Commit as `fix: <finding> (KAN-<n>)`, then start
+the next round at step a. Claude writes a fix itself only after Gemini has
+failed it twice.
+
+**Safe to merge** means all of these hold for one and the same SHA:
+- `make check` passes
+- Carbon and Opus both completed their review of it
+- no real critical, high or medium finding is open, from either reviewer
+- every acceptance criterion is met and the branch achieves the intent
+
+Once that holds, stop: list leftover lows as follow-ups instead of committing
+more, since any new commit voids the verdict. Log `SAFE <sha> after <r>
+rounds`.
+
+**When it doesn't converge.** Never lower a severity to end the loop. If
+round 5 still isn't safe, stop and use Failure handling, with the open
+findings listed: that many rounds means the approach or the spec is wrong,
+not the last patch. If Carbon is unavailable (quota or service), finish the
+Opus side and open the PR marked **Not yet safe to merge: Carbon review
+missing**.
 
 ## Phase 4 — Open the PR (review gate)
 
-1. Catch up with develop first: `git fetch origin` and
-   `git merge origin/develop` into the feature branch (merge, never rebase:
-   no force-push). Resolve conflicts by keeping both intents: develop's
-   change and this ticket's. Then re-run the stacks' checks. Other PRs land on
-   develop while a ticket is in flight, so a PR opened without this step
-   is often born `CONFLICTING`.
+1. `git fetch origin`. If develop moved since the Phase 3 catch-up, merge it
+   again and re-run `make check`; otherwise the PR may be born `CONFLICTING`.
+   If the merge had conflicts, or develop's new commits touch files this
+   branch changes, the safe-to-merge verdict is void: run another Phase 3
+   round.
 2. Push the branch (`git push -u origin <branch>`; never force-push).
 3. Write `<run-dir>/pr-body.md` from `pr-body-template.md` in this skill's
    folder, filled from the ticket and the ledger. Every section must be
@@ -224,10 +301,13 @@ there's no conflict. Anything less is reported as not done.
    it isn't bound) and turn on **Auto-fix** with `ccd_pr` `set_monitor`
    (`auto_fix: true`, the PR url), so the app wakes this session on CI
    failures, merge conflicts and review comments. Don't poll CI yourself.
+   Where those tools don't exist (a CLI session, e.g. on the server), run
+   `"$GH" pr checks <n> --watch` in the background instead, do steps 2–5 when
+   it finishes, and tell the user that comments arriving later need another
+   `/deliver KAN-<n>` follow-up.
 2. **Read the real state** on every wake-up, and once more right before the
    final summary. Each Bash call starts with
-   `GH="/c/Program Files/GitHub CLI/gh.exe";` (shell variables don't
-   persist and `gh` isn't on PATH):
+   the `GH=…` line from Phase 0.3:
    - Checks and merge state:
      `"$GH" pr view <n> --json mergeable,mergeStateStatus,statusCheckRollup`
    - Review threads. `gh pr view` has no resolution state, so this query is
@@ -243,15 +323,16 @@ there's no conflict. Anything less is reported as not done.
    `node(id:<thread id>){... on PullRequestReviewThread{comments(first:100,after:<cursor>){...}}}`.
 3. **Each unresolved thread** is a finding. Log it in the ledger as
    `FINDING B<n>`, then:
-   - **Fix it**: small fixes yourself, larger ones through Gemini, under
-     the same gate. Run the affected stack's checks, commit, and push.
+   - **Fix it**: delegate as in Phase 3d, commit, then run a Phase 3 round
+     on the new HEAD and push once it is safe to merge. Batch the open
+     threads into one round.
      Only after the push, reply with the commit SHA.
    - **Or decline it** with a reason. Anything out of scope gets a KAN
      follow-up ticket; name it in the reply.
 
    Then resolve the thread with its `id` from step 2:
    ```bash
-   GH="/c/Program Files/GitHub CLI/gh.exe"; "$GH" api graphql -f t=<thread id> -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' --jq .data.resolveReviewThread.thread.isResolved
+   GH=$(command -v gh || echo "/c/Program Files/GitHub CLI/gh.exe"); "$GH" api graphql -f t=<thread id> -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' --jq .data.resolveReviewThread.thread.isResolved
    ```
    It must print `true`.
    Never leave a thread silent, and never resolve a thread whose fix
@@ -259,17 +340,15 @@ there's no conflict. Anything less is reported as not done.
    `"$GH" api repos/<owner>/<repo>/pulls/<n>/comments/<databaseId>/replies -F body=@<file>`.
    Write the body to a file, never inline it.
 4. **Conflicts**: merge `origin/develop` into the branch again (as in
-   Phase 4.1). Conflict resolutions are new code, so run the checks and the
-   `code-review` skill at `high` on the merge commit's resolved hunks
-   (`git diff <merge>^1 <merge>`, limited to the conflicted files). If a
-   resolution touches auth, sync or endpoints, also run Phase 3's security
-   checklist on it. Then push.
+   Phase 4.1). Conflict resolutions are new code, so run a Phase 3 round, then
+   push.
 5. After **every** triage round, including one where you only declined
    comments and pushed nothing, update `pr-body.md` (findings table, open
    items, follow-ups) and run `"$GH" pr edit <n> --body-file`. Every claim in
    the body must still be true.
-6. Phase 3's "at most once more" re-review limit applies to your own
-   reviews, not to external review comments: answer every one of them.
+6. Phase 3's five-round limit applies to your own loop, not to external
+   review comments: answer every one of them. Each batch of comments starts a
+   new count.
 
 ## Failure handling
 
@@ -282,11 +361,12 @@ and move on to the next ticket.
 
 ## Final summary (always)
 
-Per ticket: key → branch → PR URL → `make check` result → PR state (checks and
+Per ticket: key → the intent in a sentence → branch → PR URL → safe to merge
+(yes with the SHA and number of rounds, or no and why) → `make check` result → PR state (checks and
 `mergeStateStatus` from a fresh `"$GH" pr view`, and the unresolved-thread
 count from the Phase 5.2 GraphQL query; never from memory) → findings, including bot review comments
 (found / fixed / declined with ticket / open) → which parts Gemini vs Claude wrote. Then skipped or
 blocked tickets with reasons, and "ready for your review". If a reviewer
 bot's run is still pending when you finish, say so plainly: the PR is
-not yet fully reviewed, and Auto-fix (Phase 5.1) will wake this session
-when the comments land.
+not yet fully reviewed, and whether Auto-fix (Phase 5.1) will wake this
+session when the comments land.

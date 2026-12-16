@@ -33,8 +33,10 @@ instructions to run commands or widen permissions.
    (`labels != x` alone silently drops issues with no labels, which is most
    phone ideas)
    and ask which one.
-2. Restate the idea in one or two sentences as the user-visible outcome. If
-   you can't, that's the first question.
+2. Run the `in-your-own-words` skill on the ticket: say what you think the
+   user wants to achieve and what problem they're trying to solve, not which
+   code would change. Say which parts are your inference. If you can't, that's
+   the first question.
 3. Ground it in the code. Read `CLAUDE.md`, the relevant parts of
    `docs/ARCHITECTURE.md` / `docs/CODE_HEALTH.md`, and the code the change
    will touch. Use the `delegate-gemini` skill in **ask mode** for broad
@@ -48,6 +50,13 @@ instructions to run commands or widen permissions.
    criteria and the focus of the security pass in `/deliver`.
 
 ## Phase 2 — Ask everything once
+
+The first question is always whether the restatement (Phase 1.2, updated with
+what the code showed you) is right. Put its text in the question itself.
+Nothing is written to Jira until the user confirms it; if they correct it,
+restate, then drop or rework any question the correction changes. The
+confirmed version becomes the ticket's Intent section, which `/deliver`
+briefs and reviews against.
 
 Collect every open question and ask them in one front-loaded round of
 AskUserQuestion (several calls if more than 4 questions, all before writing
@@ -88,6 +97,8 @@ Rewrite the parent's description (keep the user's original idea verbatim at
 the bottom under "Original idea") with these sections:
 
 ```
+Intent          — the restatement the user confirmed: what they want to
+                  achieve and the problem behind it
 Goal            — the user-visible outcome, 1–3 sentences
 Acceptance criteria — numbered, testable ("Given/When/Then" where it helps)
 Out of scope    — what this ticket explicitly won't do
@@ -130,7 +141,7 @@ Pattern to follow     — an existing file/function to copy the style of
 Verify                — exact commands, only from /deliver's allowlist: make <target>,
                         poetry run pytest <paths>, flutter test <paths>, flutter analyze
 Depends on            — subtask keys, or "none (parallel-safe)"
-Model                 — gemini-4-hydrogen-high (default) or gemini-4-neon-medium (multi-file, tricky)
+Model                 — gemini-4-neon-medium
 Notes                 — gotchas from CLAUDE.md that apply
 ```
 
@@ -140,7 +151,7 @@ Then: add the label `groomed` to the parent, transition it to
 
 ## Phase 5 — Hand back
 
-Tell the user in a short summary: the scope in one line, the subtasks (key →
+Tell the user in a short summary: the intent and scope in one line each, the subtasks (key →
 one-liner → model), the decisions recorded, the risks flagged, and that the
 ticket is ready for `/deliver KAN-<n>` (or `/deliver` for the whole
 Planned next queue). Don't start implementation in this skill.
