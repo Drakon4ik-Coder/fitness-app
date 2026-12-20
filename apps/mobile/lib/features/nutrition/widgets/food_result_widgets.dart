@@ -209,7 +209,9 @@ class FoodResultCard extends StatelessWidget {
                             height: 26,
                             child: CircularProgressIndicator(
                               strokeWidth: 2.5,
-                              color: scheme.onPrimary,
+                              // White like the name: both sit on a darkened
+                              // photo, not on a theme colour.
+                              color: Colors.white,
                             ),
                           ),
                         ),

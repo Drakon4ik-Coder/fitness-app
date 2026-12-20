@@ -167,6 +167,13 @@ void main() {
         (p) => p.scheme.onSurfaceVariant,
         warnings: 0,
       );
+      // 70.4 shows as "70 / 70 g", which must not look over goal.
+      await expectBar(
+        const FocusSummary(spec: _fat, amount: 70.4),
+        (p) => p.scheme.onSurfaceVariant,
+        warn: {'fat'},
+        warnings: 0,
+      );
       // Reaching a protein target is a win, not an overrun.
       await expectBar(
         const FocusSummary(spec: _protein, amount: 120),

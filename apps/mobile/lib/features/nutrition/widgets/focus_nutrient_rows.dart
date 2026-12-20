@@ -112,8 +112,17 @@ class _RowContent {
     final goal = spec.dailyTarget;
     final incomplete = amount != null && summary.incomplete;
     // A floor total's overshoot is unreliable, so incomplete takes precedence.
-    final treatment = amount != null && !incomplete && amount > goal
+    final reached = amount != null && !incomplete && amount > goal
         ? overGoalTreatment(spec, warnNutrients)
+        : null;
+    // The row shows rounded figures, so 70.4 of 70 reads "70 / 70 g". Flagging
+    // that as over goal would contradict the numbers next to it; a reached
+    // target still gets its check.
+    final looksOver =
+        amount != null &&
+        formatNutrientValue(amount) != formatNutrientValue(goal);
+    final treatment = looksOver || reached == OverGoalTreatment.celebrate
+        ? reached
         : null;
     final warn = treatment == OverGoalTreatment.warn;
 
@@ -210,7 +219,8 @@ class _RowContent {
     final state = summary.incomplete
         ? 'incomplete, some foods did not report it'
         : switch (treatment) {
-            null => '${formatNutrientValue(goal - amount)} $unit left',
+            null =>
+              '${formatNutrientValue(math.max(0, goal - amount))} $unit left',
             OverGoalTreatment.celebrate => 'goal reached',
             OverGoalTreatment.warn || OverGoalTreatment.neutral =>
               '${formatNutrientValue(amount - goal)} $unit over goal',
