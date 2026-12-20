@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../ui_system/app_palette.dart';
 import '../../../ui_system/tokens.dart';
 import '../data/nutrient_catalog.dart';
-import 'nutrient_breakdown_view.dart' show formatNutrientValue;
+import 'nutrient_breakdown_view.dart' show formatNutrientValue, shownOverGoal;
 
 // Today page: focus-nutrient rows and their day-state model (KAN-124:
 // extracted from nutrition_today_page.dart).
@@ -112,18 +112,9 @@ class _RowContent {
     final goal = spec.dailyTarget;
     final incomplete = amount != null && summary.incomplete;
     // A floor total's overshoot is unreliable, so incomplete takes precedence.
-    final reached = amount != null && !incomplete && amount > goal
-        ? overGoalTreatment(spec, warnNutrients)
-        : null;
-    // The row shows rounded figures, so 70.4 of 70 reads "70 / 70 g". Flagging
-    // that as over goal would contradict the numbers next to it; a reached
-    // target still gets its check.
-    final looksOver =
-        amount != null &&
-        formatNutrientValue(amount) != formatNutrientValue(goal);
-    final treatment = looksOver || reached == OverGoalTreatment.celebrate
-        ? reached
-        : null;
+    final treatment = incomplete
+        ? null
+        : shownOverGoal(spec, amount, warnNutrients);
     final warn = treatment == OverGoalTreatment.warn;
 
     final base = Theme.of(context).textTheme.bodyMedium?.copyWith(

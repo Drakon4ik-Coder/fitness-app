@@ -1,5 +1,6 @@
 import 'package:fitness_app/features/nutrition/data/nutrient_catalog.dart';
 import 'package:fitness_app/features/nutrition/widgets/focus_nutrient_rows.dart';
+import 'package:fitness_app/features/nutrition/widgets/nutrient_breakdown_view.dart';
 import 'package:fitness_app/features/nutrition/widgets/today_date_bar.dart';
 import 'package:fitness_app/ui_system/app_palette.dart';
 import 'package:fitness_app/ui_system/lumina_health_theme.dart';
@@ -174,6 +175,10 @@ void main() {
         warn: {'fat'},
         warnings: 0,
       );
+      // The full nutrients page follows the same rule.
+      expect(shownOverGoal(_fat, 70.4, {'fat'}), isNull);
+      expect(shownOverGoal(_fat, 70.6, {'fat'}), OverGoalTreatment.warn);
+      expect(shownOverGoal(_protein, 100.2, {}), OverGoalTreatment.celebrate);
       // Reaching a protein target is a win, not an overrun.
       await expectBar(
         const FocusSummary(spec: _protein, amount: 120),

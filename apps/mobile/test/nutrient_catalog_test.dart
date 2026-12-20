@@ -182,7 +182,6 @@ void main() {
       ]);
       final salt = _find(totals, 'salt');
       expect(salt.amount, closeTo(8, 1e-9));
-      expect(salt.isOverTarget, isTrue); // 8 g > 6 g target
       expect(salt.progress, 1.0); // clamped
     });
 

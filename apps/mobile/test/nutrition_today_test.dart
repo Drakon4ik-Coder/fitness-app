@@ -1110,6 +1110,15 @@ void main() {
           pinned ? ring : lessThan(ring - 100),
           reason: '$room left',
         );
+        // Either way the meals did scroll.
+        final list = find.descendant(
+          of: find.byType(CustomScrollView),
+          matching: find.byType(Scrollable),
+        );
+        expect(
+          tester.state<ScrollableState>(list.first).position.pixels,
+          greaterThan(100),
+        );
       }
     });
 
