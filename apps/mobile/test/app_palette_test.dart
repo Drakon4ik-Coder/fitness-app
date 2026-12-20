@@ -96,6 +96,37 @@ void main() {
         }
       });
 
+      test('guide lines and dashes are visible', () {
+        for (final line in [palette.guide, palette.guideStrong]) {
+          for (final bg in [s.surface, s.surfaceContainerLow]) {
+            expect(_contrast(line, bg), greaterThanOrEqualTo(3));
+          }
+        }
+      });
+
+      test('a selected meal is readable', () {
+        final m = palette.meals;
+        for (final (name, meal) in [
+          ('breakfast', m.breakfast),
+          ('lunch', m.lunch),
+          ('dinner', m.dinner),
+          ('snacks', m.snacks),
+        ]) {
+          // The badge is filled with the meal colour; the ring's centre label
+          // is written in it.
+          expect(
+            _contrast(palette.onFill(meal), meal),
+            greaterThanOrEqualTo(4.5),
+            reason: 'text on the $name badge',
+          );
+          expect(
+            _contrast(palette.accentText(meal), s.surfaceContainerLow),
+            greaterThanOrEqualTo(4.5),
+            reason: '$name label',
+          );
+        }
+      });
+
       test('each meal and each focus slot has its own color', () {
         final m = palette.meals;
         expect({m.breakfast, m.lunch, m.dinner, m.snacks}, hasLength(4));

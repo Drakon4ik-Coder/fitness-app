@@ -152,7 +152,8 @@ lib/
 │       ├── settings/                    # Profile / Units / Goals / Focus-nutrients / Warnings / About sub-pages
 │       ├── widgets/                     # amount_sheet, meal_detail_sheet, nutrient views,
 │       │                                # add_food_* (search header, staging, log bar), food_result_widgets,
-│       │                                # today_* (date bar, hero, meal cards), focus_nutrients_card
+│       │                                # today_* (date bar, hero, meals), calorie_ring (a section per
+│       │                                # meal), meal_badge, focus_nutrient_rows
 │       └── data/
 │           ├── nutrition_repository.dart    # Offline-first read/write + outbox + delta sync
 │           ├── nutrition_local_store.dart   # sqflite: entries, outbox, day payloads, cursor (v2)

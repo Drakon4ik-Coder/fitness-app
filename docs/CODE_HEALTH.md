@@ -91,6 +91,11 @@ Agents pattern-match. These are the patterns to match:
 > all `State` logic. Next step if they grow again: move the add-food submit /
 > enrich / scan flows into a plain controller class (the
 > `LiveSearchController` pattern).
+>
+> **Nutrition page redesign (Dec 2026).** The today page's `build()` is split
+> into itself, `_buildSummary` and `_buildMeals`, each under the ~80-line rule.
+> `today_meal_cards`, `focus_nutrients_card`, `GlowingProgressRing` and
+> `SpreadOrStack` were replaced, not kept alongside.
 
 **Problem (as found in the July 2026 audit; the line numbers below are from
 that snapshot and are stale; see the progress notes above for current

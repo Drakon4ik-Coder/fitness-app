@@ -297,10 +297,21 @@ void main() {
     );
   });
 
+  testWidgets('today: a highlighted meal', (tester) async {
+    _phone(tester);
+    await pumpLoggedDay(tester);
+    await tester.tap(find.text('Lunch'));
+    await tester.pumpAndSettle();
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('images/today_highlighted.png'),
+    );
+  });
+
   testWidgets('today: meal detail sheet', (tester) async {
     _phone(tester);
     await pumpLoggedDay(tester);
-    await tester.tap(find.text('Breakfast'));
+    await tester.tap(find.byIcon(Icons.restaurant_menu).first);
     await tester.pumpAndSettle();
     expect(find.byType(MealDetailSheet), findsOneWidget);
     await expectLater(

@@ -252,6 +252,7 @@ void main() {
     await tester.tap(find.byTooltip('Previous day'));
     await tester.pumpAndSettle();
     final twoAgo = DateTime(_today().year, _today().month, _today().day - 2);
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const months = [
       'Jan',
       'Feb',
@@ -267,7 +268,10 @@ void main() {
       'Dec',
     ];
     expect(
-      find.text('${months[twoAgo.month - 1]} ${twoAgo.day}'),
+      find.text(
+        '${days[twoAgo.weekday - 1]}, '
+        '${months[twoAgo.month - 1]} ${twoAgo.day}',
+      ),
       findsOneWidget,
     );
     expect(requested, contains(_key(twoAgo)));
@@ -343,7 +347,7 @@ void main() {
     await _pumpPage(tester, dio);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('View full nutrients'));
+    await tester.tap(find.byTooltip('View full nutrients'));
     await tester.pumpAndSettle();
     expect(find.byType(NutritionDetailPage), findsOneWidget);
 
@@ -374,11 +378,10 @@ void main() {
       preferences: const UserPreferences(focusNutrients: ['fiber']),
     );
     await tester.pumpAndSettle();
-    expect(find.text('~5g'), findsOneWidget);
-    expect(find.text('incomplete'), findsOneWidget);
+    expect(find.text('~5 / 30 g'), findsOneWidget);
 
     // Without the server map the page aggregates entries itself; the logged
-    // food reports no fiber, so the tile reads "no data".
+    // food reports no fiber, so the row shows no figure.
     final aggregated = scriptedDio(
       _server(
         day: (date) => _day(date, lunch: [_entry(date, uuid: 'u1')]),
@@ -391,7 +394,7 @@ void main() {
       preferences: const UserPreferences(focusNutrients: ['fiber']),
     );
     await tester.pumpAndSettle();
-    expect(find.text('no data'), findsOneWidget);
+    expect(find.text('— / 30 g'), findsOneWidget);
   });
 
   group('meal sheet callbacks', () {
@@ -409,7 +412,7 @@ void main() {
       );
       await _pumpPage(tester, dio, onLogout: onLogout);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Lunch'));
+      await tester.tap(find.text('Oatmeal'));
       await tester.pumpAndSettle();
       return tester.widget<MealDetailSheet>(find.byType(MealDetailSheet));
     }

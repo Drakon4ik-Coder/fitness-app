@@ -10,8 +10,8 @@ import 'settings_action_bar.dart';
 import 'unsaved_changes_scope.dart';
 
 /// Nested settings page for the opt-in over-goal warnings (KAN-38). By default
-/// only the calorie ring warns; each nutrient picked here turns its over-goal
-/// state amber across the today tiles, the nutrients page, and the meal/amount
+/// only the calorie ring warns; each nutrient picked here gets an amber
+/// figure and warning icon when over goal, across the today rows, the nutrients page, and the meal/amount
 /// sheets. The catalog's cautionary nutrients (sugars, sodium, …) are offered
 /// as a one-tap suggestion but never pre-enabled — which overages deserve a
 /// nag is a personal-goal question.

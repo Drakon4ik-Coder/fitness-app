@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:dio/dio.dart';
 import 'package:fitness_app/features/nutrition/add_food_page.dart';
 import 'package:fitness_app/features/nutrition/data/api_exceptions.dart';
@@ -11,11 +13,12 @@ import 'package:fitness_app/features/nutrition/data/off_rate_limiter.dart';
 import 'package:fitness_app/features/nutrition/data/user_preferences.dart';
 import 'package:fitness_app/features/nutrition/nutrition_today_page.dart';
 import 'package:fitness_app/features/nutrition/widgets/amount_sheet.dart'
-    show FoodImage, mealTypeAccent, mealTypeIcon;
-import 'package:fitness_app/features/nutrition/widgets/focus_nutrients_card.dart';
+    show FoodImage, mealTypeAccent;
+import 'package:fitness_app/features/nutrition/widgets/calorie_ring.dart';
+import 'package:fitness_app/features/nutrition/widgets/focus_nutrient_rows.dart';
+import 'package:fitness_app/features/nutrition/widgets/meal_badge.dart';
 import 'package:fitness_app/features/nutrition/widgets/meal_detail_sheet.dart';
-import 'package:fitness_app/features/nutrition/widgets/today_meal_cards.dart';
-import 'package:fitness_app/ui_components/ui_components.dart';
+import 'package:fitness_app/features/nutrition/widgets/today_meals.dart';
 import 'package:fitness_app/ui_system/lumina_health_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -115,6 +118,69 @@ Map<String, dynamic> _entryPayload({
   };
 }
 
+void _tallView(WidgetTester tester) {
+  tester.view.physicalSize = const Size(800, 2400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+}
+
+/// The first food logged in [meal]; tapping it opens the meal.
+Finder _foodIn(String meal) => find
+    .descendant(
+      of: find.ancestor(
+        of: find.text(meal),
+        matching: find.byType(TodayMealSection),
+      ),
+      matching: find.byIcon(Icons.restaurant_menu),
+    )
+    .first;
+
+/// The page with one food of the given kcal in each of [meals].
+Widget _mealsPage(Map<MealType, int> meals) {
+  final dio = Dio();
+  dio.interceptors.add(
+    InterceptorsWrapper(
+      onRequest: (options, handler) {
+        final date = options.queryParameters['date'] as String? ?? _todayKey();
+        handler.resolve(
+          Response(
+            requestOptions: options,
+            statusCode: 200,
+            data: {
+              'date': date,
+              'totals': {'kcal': 0, 'protein_g': 0, 'carbs_g': 0, 'fat_g': 0},
+              'meals': {
+                for (final meal in MealType.values)
+                  meal.wireName: [
+                    if (meals[meal] case final kcal?)
+                      _entryPayload(
+                        date: date,
+                        kcal: kcal,
+                        id: meal.index + 1,
+                        mealType: meal.wireName,
+                      ),
+                  ],
+              },
+            },
+          ),
+        );
+      },
+    ),
+  );
+  return MaterialApp(
+    theme: LuminaHealthTheme.dark(),
+    home: NutritionTodayPage(
+      accessToken: 'token',
+      onLogout: () async {},
+      nutritionApi: NutritionApiService(accessToken: 'token', dio: dio),
+      localStore: InMemoryNutritionStore(),
+      localDb: _FakeLocalDb(),
+      foodsApi: _FakeFoodsApi(),
+      offClient: _FakeOffClient(),
+    ),
+  );
+}
+
 String _todayKey() =>
     NutritionApiService.formatDate(DateUtils.dateOnly(DateTime.now()));
 
@@ -162,8 +228,9 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    expect(find.text('LEFT'), findsOneWidget);
-    expect(find.byIcon(Icons.add), findsOneWidget);
+    expect(find.text('kcal left'), findsOneWidget);
+    expect(find.text('Goal 2200 kcal'), findsOneWidget);
+    expect(find.byKey(const Key('addFood')), findsOneWidget);
     expect(find.text('Breakfast', skipOffstage: false), findsOneWidget);
   });
 
@@ -184,9 +251,9 @@ void main() {
                   'date': '2024-01-01',
                   'totals': {
                     'kcal': 2520, // over by 320
-                    'protein_g': 170, // over by 20  -> green "✓"
-                    'carbs_g': 275, // over by 15  -> neutral "over"
-                    'fat_g': 82, // over by 12  -> neutral "over" (KAN-38)
+                    'protein_g': 170, // a target reached  -> check
+                    'carbs_g': 275, // neutral, the figures say it
+                    'fat_g': 82, // neutral too: no warning opt-in (KAN-38)
                   },
                   'meals': {
                     'breakfast': [],
@@ -215,15 +282,17 @@ void main() {
 
       await tester.pumpAndSettle();
 
-      // Calorie ring flips from "LEFT" to "OVER" and shows the signed overage.
-      expect(find.text('OVER'), findsOneWidget);
-      expect(find.text('LEFT'), findsNothing);
+      // The ring's centre flips from "left" to "over", with a signed overage.
+      expect(find.text('kcal over goal'), findsOneWidget);
+      expect(find.text('kcal left'), findsNothing);
       expect(find.text('+320'), findsOneWidget);
 
       // Nutrient-aware macro over states.
-      expect(find.text('+20g ✓'), findsOneWidget);
-      expect(find.text('+15g over'), findsOneWidget);
-      expect(find.text('+12g over'), findsOneWidget);
+      expect(find.text('170 / 150 g'), findsOneWidget);
+      expect(find.text('275 / 260 g'), findsOneWidget);
+      expect(find.text('82 / 70 g'), findsOneWidget);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
     },
   );
 
@@ -263,7 +332,7 @@ void main() {
       }
 
       Color? fatOverColor() =>
-          tester.widget<Text>(find.text('+12g over')).style?.color;
+          tester.widget<Text>(find.text('82 / 70 g')).textSpan?.style?.color;
 
       // Fresh account: no warn opt-ins -> neutral over treatment.
       await tester.pumpWidget(
@@ -282,7 +351,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(fatOverColor(), LuminaHealthColors.onSurfaceVariant);
+      expect(fatOverColor(), LuminaHealthColors.onSurface);
+      expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
 
       // Same day with "warn on fat" enabled -> amber.
       await tester.pumpWidget(
@@ -302,6 +372,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(fatOverColor(), LuminaHealthColors.warning);
+      expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
     },
   );
 
@@ -360,23 +431,19 @@ void main() {
       await tester.pumpAndSettle();
 
       // The picked four replace the classic macro trio, in the picked order.
-      expect(find.text('FIBER'), findsOneWidget);
-      expect(find.text('SUGARS'), findsOneWidget);
-      expect(find.text('SODIUM'), findsOneWidget);
-      expect(find.text('VITAMIN C'), findsOneWidget);
-      expect(find.text('PROTEIN'), findsNothing);
+      expect(find.text('Fiber'), findsOneWidget);
+      expect(find.text('Sugars'), findsOneWidget);
+      expect(find.text('Sodium'), findsOneWidget);
+      expect(find.text('Vitamin C'), findsOneWidget);
+      expect(find.text('Protein'), findsNothing);
 
-      // Fiber: 12 of 30 g.
-      expect(find.text('12g'), findsOneWidget);
-      expect(find.text('18g left'), findsOneWidget);
-      // Sugars is over its 90 g target -> neutral "over" (warnings are
-      // opt-in per KAN-38).
-      expect(find.text('+5g over'), findsOneWidget);
+      expect(find.text('12 / 30 g'), findsOneWidget);
+      // Over its target, without a warning: those are opt-in (KAN-38).
+      expect(find.text('95 / 90 g'), findsOneWidget);
+      expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
       // Sodium has no server data on an empty day -> plain zero, mg unit.
-      expect(find.text('0 mg'), findsOneWidget);
-      expect(find.text('2300 mg left'), findsOneWidget);
-      // Vitamin C: 30 of 80 mg.
-      expect(find.text('50 mg left'), findsOneWidget);
+      expect(find.text('0 / 2300 mg'), findsOneWidget);
+      expect(find.text('30 / 80 mg'), findsOneWidget);
     },
   );
 
@@ -422,7 +489,7 @@ void main() {
 
       // The locally known day is rendered (1500 kcal eaten) and the failed
       // sync is swallowed rather than shown as an error.
-      expect(find.text('1500'), findsOneWidget);
+      expect(find.text('700'), findsOneWidget);
       expect(find.text('Unable to load nutrition data.'), findsNothing);
     },
   );
@@ -554,14 +621,14 @@ void main() {
 
       // Nothing cached for the day, so the failure surfaces with a way out.
       expect(find.text('Retry'), findsOneWidget);
-      expect(find.text('1200'), findsNothing);
+      expect(find.text('1000'), findsNothing);
 
       failRequests = false;
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
 
       expect(find.text('Retry'), findsNothing);
-      expect(find.text('1200'), findsOneWidget);
+      expect(find.text('1000'), findsOneWidget);
     },
   );
 
@@ -638,8 +705,11 @@ void main() {
       await tester.pumpAndSettle();
 
       // The primary CTA announces itself instead of a bare "button".
-      expect(find.byTooltip('Add food'), findsOneWidget);
-      // The ring center reads as one stat, not "1500" / "LEFT" fragments.
+      expect(
+        tester.getSemantics(find.byKey(const Key('addFood'))),
+        containsSemantics(label: 'Add food', isButton: true),
+      );
+      // The ring center reads as one stat, not "1500" / "kcal left" fragments.
       expect(
         find.bySemanticsLabel(RegExp(r'^\d+ kilocalories left$')),
         findsOneWidget,
@@ -683,7 +753,7 @@ void main() {
 
     // The first open of a day full-fetches the server view and seeds the
     // local store so later refreshes can be cheap delta pulls.
-    expect(find.text('2000'), findsOneWidget);
+    expect(find.text('200'), findsOneWidget);
     expect(store.payloadWrites, contains(_todayKey()));
   });
 
@@ -756,10 +826,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // Ring: 200 (breakfast) + 100 (lunch), not totals.kcal rounded to 301.
-      expect(find.text('300'), findsOneWidget);
-      expect(find.text('301'), findsNothing);
-      expect(find.text('200 kcal', skipOffstage: false), findsOneWidget);
-      expect(find.text('100 kcal', skipOffstage: false), findsOneWidget);
+      expect(find.text('1900'), findsOneWidget);
+      expect(find.text('1899'), findsNothing);
+      expect(find.text('200 kcal', skipOffstage: false), findsWidgets);
+      expect(find.text('100 kcal', skipOffstage: false), findsWidgets);
     },
   );
 
@@ -824,7 +894,7 @@ void main() {
     },
   );
 
-  testWidgets('empty meal card shows a "+" and opens add-food with that meal '
+  testWidgets('empty meal offers "Add food" and opens it with that meal '
       'preselected (KAN-36)', (WidgetTester tester) async {
     // Tall viewport so all four meal cards are onstage and tappable.
     tester.view.physicalSize = const Size(800, 2400);
@@ -861,10 +931,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Every empty card advertises "add", not "navigate".
-    expect(find.byIcon(Icons.add_circle_outline), findsNWidgets(4));
+    expect(find.text('No food logged'), findsNWidgets(4));
 
-    await tester.tap(find.text('Lunch'));
+    await tester.tap(find.byKey(const Key('addFood-lunch')));
     await tester.pumpAndSettle();
 
     // Landed on add-food with Lunch already selected (the meal selector
@@ -873,10 +942,281 @@ void main() {
     expect(find.text('Lunch'), findsOneWidget);
   });
 
-  testWidgets('meal cards tint their icons with per-meal accents (KAN-3)', (
+  testWidgets('every logged meal has its own accent (KAN-3)', (
     WidgetTester tester,
   ) async {
-    // Tall viewport so all four meal cards are onstage.
+    _tallView(tester);
+    await tester.pumpWidget(
+      _mealsPage({for (final meal in MealType.values) meal: 100}),
+    );
+    await tester.pumpAndSettle();
+
+    final context = tester.element(find.byType(NutritionTodayPage));
+    final badges = tester.widgetList<MealBadge>(find.byType(MealBadge));
+    expect(
+      {for (final badge in badges) badge.name: badge.color},
+      {
+        for (final meal in MealType.values)
+          meal.label: mealTypeAccent(context, meal),
+      },
+    );
+    expect(
+      badges.map((badge) => badge.color).toSet(),
+      hasLength(MealType.values.length),
+    );
+  });
+
+  testWidgets('the day arrows stay put, so days can be stepped quickly', (
+    tester,
+  ) async {
+    _tallView(tester);
+    await tester.pumpWidget(_mealsPage({}));
+    await tester.pumpAndSettle();
+    final previous = tester.getRect(find.byTooltip('Previous day'));
+    final next = tester.getRect(find.byTooltip('Next day'));
+
+    // Back to a full week, so every label width is covered.
+    for (var day = 0; day < 8; day++) {
+      await tester.tapAt(previous.center);
+      await tester.pumpAndSettle();
+      expect(find.byType(DatePickerDialog), findsNothing);
+      expect(tester.getRect(find.byTooltip('Previous day')), previous);
+      expect(tester.getRect(find.byTooltip('Next day')), next);
+    }
+  });
+
+  group('the summary', () {
+    Future<void> pumpAt(WidgetTester tester, Size size) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        _mealsPage({for (final meal in MealType.values) meal: 400}),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('stays put while the meals scroll under it', (tester) async {
+      await pumpAt(tester, const Size(390, 760));
+      final ring = tester.getRect(find.byType(CalorieRing));
+      final link = tester.getRect(find.byType(FocusNutrientsPanel));
+      final breakfast = tester.getTopLeft(find.text('Breakfast')).dy;
+
+      // Dragging on the summary itself scrolls the meals too.
+      for (final from in [
+        ring.center.translate(0, -60),
+        const Offset(200, 700),
+      ]) {
+        await tester.dragFrom(from, const Offset(0, -80));
+        await tester.pumpAndSettle();
+      }
+      expect(tester.getRect(find.byType(CalorieRing)), ring);
+      expect(tester.getRect(find.byType(FocusNutrientsPanel)), link);
+      expect(
+        tester.getTopLeft(find.text('Breakfast', skipOffstage: false)).dy,
+        lessThan(breakfast - 80),
+      );
+
+      // Still live, and the last meal can be reached.
+      await tester.tap(find.byKey(const Key('addFood')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AddFoodPage), findsOneWidget);
+      Navigator.of(tester.element(find.byType(AddFoodPage))).pop();
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -2000));
+      await tester.pumpAndSettle();
+      expect(
+        find.byTooltip('Add food to Dinner').hitTestable(),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a ring tap brings its meal into view', (tester) async {
+      await pumpAt(tester, const Size(390, 760));
+      final ring = tester.getRect(find.byType(CalorieRing));
+      double offset() => tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(CustomScrollView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position
+          .pixels;
+      // Four equal meals over 2200: each has a bit under a fifth of the ring.
+      Future<void> tapMeal(int index) async {
+        await tester.tapAt(
+          ring.center +
+              Offset.fromDirection(
+                ((index + 0.5) * 0.18 - 0.25) * 2 * math.pi,
+                115,
+              ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      void expectInView(String meal) {
+        final section = tester.getRect(
+          find.ancestor(
+            of: find.text(meal),
+            matching: find.byType(TodayMealSection),
+          ),
+        );
+        final summaryEnd = tester
+            .getRect(find.byType(FocusNutrientsPanel))
+            .bottom;
+        expect(section.top, greaterThanOrEqualTo(summaryEnd));
+        expect(section.bottom, lessThanOrEqualTo(760));
+      }
+
+      await tapMeal(3);
+      expectInView('Dinner');
+      final atDinner = offset();
+      expect(atDinner, greaterThan(0));
+
+      // Clearing the highlight leaves the list alone.
+      await tapMeal(3);
+      expect(offset(), atDinner);
+
+      await tapMeal(0);
+      expectInView('Breakfast');
+      // Already in view: nothing moves.
+      final atBreakfast = offset();
+      await tapMeal(0);
+      await tapMeal(0);
+      expect(offset(), atBreakfast);
+      expect(tester.getRect(find.byType(CalorieRing)), ring);
+    });
+
+    testWidgets('scrolls away when it would leave no room for meals', (
+      tester,
+    ) async {
+      await pumpAt(tester, const Size(360, 560));
+      final ring = tester.getRect(find.byType(CalorieRing));
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -200));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byType(CalorieRing)).top,
+        lessThan(ring.top - 100),
+      );
+    });
+  });
+
+  group('highlighting a meal', () {
+    // Breakfast 550, lunch 1100: a quarter and half of the 2200 goal.
+    const day = {MealType.breakfast: 550, MealType.lunch: 1100};
+
+    /// Taps the ring's band at [turn], a fraction of the circle from the top.
+    Future<void> tapRing(WidgetTester tester, double turn) async {
+      final ring = tester.getRect(find.byType(CalorieRing));
+      await tester.tapAt(
+        ring.center + Offset.fromDirection((turn - 0.25) * 2 * math.pi, 115),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    MealType? selected(WidgetTester tester) =>
+        tester.widget<CalorieRing>(find.byType(CalorieRing)).selectedMeal;
+
+    Iterable<String> highlighted(WidgetTester tester) => tester
+        .widgetList<TodayMealSection>(find.byType(TodayMealSection))
+        .where((section) => section.selected)
+        .map((section) => section.meal.name);
+
+    testWidgets('tapping a ring section shows which meal it is', (
+      tester,
+    ) async {
+      _tallView(tester);
+      await tester.pumpWidget(_mealsPage(day));
+      await tester.pumpAndSettle();
+      final button = tester.getRect(find.byKey(const Key('addFood')));
+      expect(find.text('550'), findsOneWidget); // left of 2200
+
+      await tapRing(tester, 0.5);
+      expect(selected(tester), MealType.lunch);
+      expect(highlighted(tester), ['Lunch']);
+      expect(find.text('kcal · Lunch'), findsOneWidget);
+      expect(find.text('1100'), findsOneWidget);
+      // The button must not move from under the thumb.
+      expect(tester.getRect(find.byKey(const Key('addFood'))), button);
+
+      await tapRing(tester, 0.1);
+      expect(highlighted(tester), ['Breakfast']);
+
+      // The same section again clears it.
+      await tapRing(tester, 0.1);
+      expect(highlighted(tester), isEmpty);
+      expect(find.text('kcal left'), findsOneWidget);
+
+      // The dashed remainder belongs to no meal.
+      await tapRing(tester, 0.9);
+      expect(highlighted(tester), isEmpty);
+    });
+
+    testWidgets('the badge does the same and Add food targets the meal', (
+      tester,
+    ) async {
+      _tallView(tester);
+      await tester.pumpWidget(_mealsPage(day));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Lunch'));
+      await tester.pumpAndSettle();
+      expect(selected(tester), MealType.lunch);
+
+      await tester.tap(find.byKey(const Key('addFood')));
+      await tester.pumpAndSettle();
+      final page = tester.widget<AddFoodPage>(find.byType(AddFoodPage));
+      expect(page.initialMeal, MealType.lunch);
+    });
+
+    testWidgets('a meal has its own add button, whatever is highlighted', (
+      tester,
+    ) async {
+      _tallView(tester);
+      await tester.pumpWidget(_mealsPage(day));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Breakfast'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Add food to Lunch'));
+      await tester.pumpAndSettle();
+      final page = tester.widget<AddFoodPage>(find.byType(AddFoodPage));
+      expect(page.initialMeal, MealType.lunch);
+    });
+
+    testWidgets('changing the day clears it', (tester) async {
+      _tallView(tester);
+      await tester.pumpWidget(_mealsPage(day));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lunch'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Previous day'));
+      await tester.pumpAndSettle();
+      expect(selected(tester), isNull);
+    });
+
+    testWidgets('applies at once when animations are off', (tester) async {
+      _tallView(tester);
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      await tester.pumpWidget(_mealsPage(day));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(MealBadge).first);
+      await tester.pump();
+      expect(highlighted(tester), ['Breakfast']);
+      expect(find.text('kcal · Breakfast'), findsOneWidget);
+    });
+  });
+
+  testWidgets('tapping a food opens its meal in the detail sheet', (
+    WidgetTester tester,
+  ) async {
     tester.view.physicalSize = const Size(800, 2400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -889,7 +1229,167 @@ void main() {
             Response(
               requestOptions: options,
               statusCode: 200,
-              data: _dayPayload(date: _todayKey(), kcal: 0),
+              data: {
+                'date': _todayKey(),
+                'totals': {
+                  'kcal': 150,
+                  'protein_g': 5,
+                  'carbs_g': 27,
+                  'fat_g': 3,
+                },
+                'meals': {
+                  'breakfast': [],
+                  'lunch': [
+                    {
+                      'id': 1,
+                      'client_uuid': 'uuid-1',
+                      'meal_type': 'lunch',
+                      'consumed_at': '${_todayKey()}T12:00:00Z',
+                      'quantity_g': 100,
+                      'kcal': 150,
+                      'updated_at': '${_todayKey()}T12:00:00Z',
+                      'food_item': {
+                        'id': 7,
+                        'name': 'Oatmeal',
+                        'kcal_100g': 150,
+                      },
+                    },
+                  ],
+                  'dinner': [],
+                  'snacks': [],
+                },
+              },
+            ),
+          );
+        },
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: LuminaHealthTheme.dark(),
+        home: NutritionTodayPage(
+          accessToken: 'token',
+          onLogout: () async {},
+          nutritionApi: NutritionApiService(accessToken: 'token', dio: dio),
+          localStore: InMemoryNutritionStore(),
+          localDb: _FakeLocalDb(),
+          foodsApi: _FakeFoodsApi(),
+          offClient: _FakeOffClient(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('No food logged'), findsNWidgets(3));
+
+    await tester.tap(find.text('Oatmeal'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MealDetailSheet), findsOneWidget);
+    expect(find.byType(AddFoodPage), findsNothing);
+  });
+
+  testWidgets('food thumbnail goes through FoodImage (placeholder + retry + '
+      'downscaled decode, KAN-60)', (WidgetTester tester) async {
+    // Tall viewport so the meal cards are on screen (they sit below the
+    // summary sections at the default 600px height).
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          handler.resolve(
+            Response(
+              requestOptions: options,
+              statusCode: 200,
+              data: {
+                'date': _todayKey(),
+                'totals': {
+                  'kcal': 150,
+                  'protein_g': 5,
+                  'carbs_g': 27,
+                  'fat_g': 3,
+                },
+                'meals': {
+                  'breakfast': [],
+                  'lunch': [
+                    {
+                      'id': 1,
+                      'client_uuid': 'uuid-1',
+                      'meal_type': 'lunch',
+                      'consumed_at': '${_todayKey()}T12:00:00Z',
+                      'quantity_g': 100,
+                      'kcal': 150,
+                      'updated_at': '${_todayKey()}T12:00:00Z',
+                      'food_item': {
+                        'id': 7,
+                        'name': 'Oatmeal',
+                        'kcal_100g': 150,
+                        'image_url': 'https://example.com/oatmeal.jpg',
+                      },
+                    },
+                  ],
+                  'dinner': [],
+                  'snacks': [],
+                },
+              },
+            ),
+          );
+        },
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: LuminaHealthTheme.dark(),
+        home: NutritionTodayPage(
+          accessToken: 'token',
+          onLogout: () async {},
+          nutritionApi: NutritionApiService(accessToken: 'token', dio: dio),
+          localStore: InMemoryNutritionStore(),
+          localDb: _FakeLocalDb(),
+          foodsApi: _FakeFoodsApi(),
+          offClient: _FakeOffClient(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The lunch food's 44px thumbnail renders via FoodImage — the raw
+    // Image.network (no loadingBuilder, full-size decode) is gone. The
+    // test HTTP client fails the fetch, which FoodImage absorbs into its
+    // retry state instead of an uncaught exception. Only the lunch food
+    // carries an image URL, so exactly one FoodImage is on the page.
+    expect(find.byType(FoodImage), findsOneWidget);
+  });
+
+  testWidgets('informational text is 11px or more (KAN-40)', (
+    WidgetTester tester,
+  ) async {
+    final dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          handler.resolve(
+            Response(
+              requestOptions: options,
+              statusCode: 200,
+              data: {
+                'date': _todayKey(),
+                'totals': {
+                  'kcal': 1200,
+                  'protein_g': 100,
+                  'carbs_g': 130,
+                  'fat_g': 35,
+                },
+                'meals': {
+                  'breakfast': [],
+                  'lunch': [],
+                  'dinner': [],
+                  'snacks': [],
+                },
+              },
             ),
           );
         },
@@ -908,252 +1408,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Each card's icon carries its own meal accent, and no two meals share
-    // one — color backs up the icon+label pair without ever colliding.
-    for (final meal in MealType.values) {
-      final icon = tester.widget<Icon>(find.byIcon(mealTypeIcon(meal)));
-      expect(
-        icon.color,
-        mealTypeAccent(tester.element(find.byType(NutritionTodayPage)), meal),
-        reason: '${meal.label} icon should use its meal accent',
-      );
-    }
-    final accents = MealType.values
-        .map(
-          (m) => mealTypeAccent(
-            tester.element(find.byType(NutritionTodayPage)),
-            m,
-          ),
-        )
-        .toSet();
-    expect(accents, hasLength(MealType.values.length));
+    TextStyle styleOf(Finder finder) => tester.widget<Text>(finder).style!;
+
+    expect(styleOf(find.text('kcal left')).fontSize, greaterThanOrEqualTo(11));
+    expect(
+      styleOf(find.text('No food logged').first).fontSize,
+      greaterThanOrEqualTo(11),
+    );
   });
-
-  testWidgets(
-    'non-empty meal card keeps the chevron and opens the meal detail sheet',
-    (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(800, 2400);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
-
-      final dio = Dio();
-      dio.interceptors.add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            handler.resolve(
-              Response(
-                requestOptions: options,
-                statusCode: 200,
-                data: {
-                  'date': _todayKey(),
-                  'totals': {
-                    'kcal': 150,
-                    'protein_g': 5,
-                    'carbs_g': 27,
-                    'fat_g': 3,
-                  },
-                  'meals': {
-                    'breakfast': [],
-                    'lunch': [
-                      {
-                        'id': 1,
-                        'client_uuid': 'uuid-1',
-                        'meal_type': 'lunch',
-                        'consumed_at': '${_todayKey()}T12:00:00Z',
-                        'quantity_g': 100,
-                        'kcal': 150,
-                        'updated_at': '${_todayKey()}T12:00:00Z',
-                        'food_item': {
-                          'id': 7,
-                          'name': 'Oatmeal',
-                          'kcal_100g': 150,
-                        },
-                      },
-                    ],
-                    'dinner': [],
-                    'snacks': [],
-                  },
-                },
-              ),
-            );
-          },
-        ),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: LuminaHealthTheme.dark(),
-          home: NutritionTodayPage(
-            accessToken: 'token',
-            onLogout: () async {},
-            nutritionApi: NutritionApiService(accessToken: 'token', dio: dio),
-            localStore: InMemoryNutritionStore(),
-            localDb: _FakeLocalDb(),
-            foodsApi: _FakeFoodsApi(),
-            offClient: _FakeOffClient(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // Only the three empty meals flip to "+"; the logged one keeps its
-      // chevron.
-      expect(find.byIcon(Icons.add_circle_outline), findsNWidgets(3));
-      final lunchCard = find
-          .ancestor(of: find.text('Oatmeal'), matching: find.byType(InkWell))
-          .first;
-      expect(
-        find.descendant(
-          of: lunchCard,
-          matching: find.byIcon(Icons.chevron_right),
-        ),
-        findsOneWidget,
-      );
-
-      await tester.tap(find.text('Lunch'));
-      await tester.pumpAndSettle();
-
-      expect(find.byType(MealDetailSheet), findsOneWidget);
-      expect(find.byType(AddFoodPage), findsNothing);
-    },
-  );
-
-  testWidgets(
-    'meal-card thumbnail goes through FoodImage (placeholder + retry + '
-    'downscaled decode, KAN-60)',
-    (WidgetTester tester) async {
-      // Tall viewport so the meal cards are on screen (they sit below the
-      // summary sections at the default 600px height).
-      tester.view.physicalSize = const Size(800, 2400);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
-
-      final dio = Dio();
-      dio.interceptors.add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            handler.resolve(
-              Response(
-                requestOptions: options,
-                statusCode: 200,
-                data: {
-                  'date': _todayKey(),
-                  'totals': {
-                    'kcal': 150,
-                    'protein_g': 5,
-                    'carbs_g': 27,
-                    'fat_g': 3,
-                  },
-                  'meals': {
-                    'breakfast': [],
-                    'lunch': [
-                      {
-                        'id': 1,
-                        'client_uuid': 'uuid-1',
-                        'meal_type': 'lunch',
-                        'consumed_at': '${_todayKey()}T12:00:00Z',
-                        'quantity_g': 100,
-                        'kcal': 150,
-                        'updated_at': '${_todayKey()}T12:00:00Z',
-                        'food_item': {
-                          'id': 7,
-                          'name': 'Oatmeal',
-                          'kcal_100g': 150,
-                          'image_url': 'https://example.com/oatmeal.jpg',
-                        },
-                      },
-                    ],
-                    'dinner': [],
-                    'snacks': [],
-                  },
-                },
-              ),
-            );
-          },
-        ),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: LuminaHealthTheme.dark(),
-          home: NutritionTodayPage(
-            accessToken: 'token',
-            onLogout: () async {},
-            nutritionApi: NutritionApiService(accessToken: 'token', dio: dio),
-            localStore: InMemoryNutritionStore(),
-            localDb: _FakeLocalDb(),
-            foodsApi: _FakeFoodsApi(),
-            offClient: _FakeOffClient(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // The lunch card's 64px thumbnail renders via FoodImage — the raw
-      // Image.network (no loadingBuilder, full-size decode) is gone. The
-      // test HTTP client fails the fetch, which FoodImage absorbs into its
-      // retry state instead of an uncaught exception. Only the lunch card
-      // carries an image URL, so exactly one FoodImage is on the page.
-      expect(find.byType(FoodImage), findsOneWidget);
-    },
-  );
-
-  testWidgets(
-    'informational text sits on labelSmall (11px) and estimate status is not '
-    'italic (KAN-40)',
-    (WidgetTester tester) async {
-      final dio = Dio();
-      dio.interceptors.add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            handler.resolve(
-              Response(
-                requestOptions: options,
-                statusCode: 200,
-                data: {
-                  'date': _todayKey(),
-                  // Under-goal totals so every focus tile renders the
-                  // "…g left" status line.
-                  'totals': {
-                    'kcal': 1200,
-                    'protein_g': 100,
-                    'carbs_g': 130,
-                    'fat_g': 35,
-                  },
-                  'meals': {
-                    'breakfast': [],
-                    'lunch': [],
-                    'dinner': [],
-                    'snacks': [],
-                  },
-                },
-              ),
-            );
-          },
-        ),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: LuminaHealthTheme.dark(),
-          home: NutritionTodayPage(
-            accessToken: 'token',
-            onLogout: () async {},
-            nutritionApi: NutritionApiService(accessToken: 'token', dio: dio),
-            localStore: InMemoryNutritionStore(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      TextStyle styleOf(Finder finder) => tester.widget<Text>(finder).style!;
-
-      // Stat labels and focus-tile value/status text are informational and
-      // must not drop below labelSmall's 11px; only decorative micro-labels
-      // (the SYMBIO wordmark, section headers) may.
-      expect(styleOf(find.text('EATEN')).fontSize, greaterThanOrEqualTo(11));
-      final status = styleOf(find.textContaining('g left').first);
-      expect(status.fontSize, greaterThanOrEqualTo(11));
-      expect(status.fontStyle, isNot(FontStyle.italic));
-    },
-  );
 
   /// Routes the three calls the copy/duplicate flows make: entry creates echo
   /// the request as a server entry, deletes ack with 204, everything else gets
@@ -1389,7 +1651,7 @@ void main() {
         await tester.tap(find.byTooltip('Previous day'));
         await tester.pumpAndSettle();
         expect(find.text('Yesterday'), findsOneWidget);
-        await tester.tap(find.text('Breakfast'));
+        await tester.tap(_foodIn('Breakfast'));
         await tester.pumpAndSettle();
 
         // Duplicate closes the sheet and lands on add-food with the meal's
@@ -1452,7 +1714,7 @@ void main() {
 
       await tester.tap(find.byTooltip('Previous day'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Breakfast'));
+      await tester.tap(_foodIn('Breakfast'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('duplicateMeal')));
       await tester.pumpAndSettle();
@@ -1528,7 +1790,7 @@ void main() {
 
         await tester.tap(find.byTooltip('Previous day'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Breakfast'));
+        await tester.tap(_foodIn('Breakfast'));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('duplicateMeal')));
         await tester.pumpAndSettle();
@@ -1699,21 +1961,22 @@ void main() {
     testWidgets('the ring center value stays inside the ring', (tester) async {
       await pumpTwoEntryDay(tester);
 
-      final ring = tester.getRect(find.byType(GlowingProgressRing));
+      final ring = tester.getRect(find.byType(CalorieRing));
       final value = tester.getRect(find.text('1305'));
-      // Inner radius = outer radius minus the ring's 12dp stroke. Every corner
-      // of the scaled figure must clear the stroke, not just its width.
-      final innerRadius = ring.width / 2 - 12;
+      final button = tester.getRect(find.byKey(const Key('addFood')));
+      // Every corner must clear the ring, not just the width.
       for (final corner in [
         value.topLeft,
         value.topRight,
         value.bottomLeft,
         value.bottomRight,
+        button.bottomLeft,
+        button.bottomRight,
       ]) {
         expect(
           (corner - ring.center).distance,
-          lessThanOrEqualTo(innerRadius),
-          reason: 'center value corner $corner paints over the ring $ring',
+          lessThanOrEqualTo(CalorieRing.innerRadius),
+          reason: 'centre corner $corner paints over the ring $ring',
         );
       }
       expect(tester.takeException(), isNull);
@@ -1724,8 +1987,8 @@ void main() {
     ) async {
       await pumpTwoEntryDay(tester);
 
-      final card = tester.getRect(find.byType(FocusNutrientsCard));
-      for (final label in ['PROTEIN', 'CARBS', 'FAT']) {
+      final card = tester.getRect(find.byType(FocusNutrientRows));
+      for (final label in ['Protein', 'Carbs', 'Fat']) {
         final finder = find.text(label);
         expect(finder, findsOneWidget);
         expect(
@@ -1737,25 +2000,11 @@ void main() {
         expect(rect.left, greaterThanOrEqualTo(card.left));
         expect(rect.right, lessThanOrEqualTo(card.right));
       }
-      // Each tile's label and value no longer share a line at this scale.
-      expect(
-        tester.getRect(find.text('57g')).top,
-        greaterThanOrEqualTo(tester.getRect(find.text('PROTEIN')).bottom),
-      );
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('meal titles are not truncated and the count reads 2 entries', (
-      tester,
-    ) async {
+    testWidgets('meal titles are not truncated', (tester) async {
       await pumpTwoEntryDay(tester);
-
-      await tester.scrollUntilVisible(
-        find.text('2 entries'),
-        200,
-        scrollable: pageScrollable(),
-      );
-      expect(find.text('2 entries'), findsOneWidget);
 
       for (final title in ['Breakfast', 'Lunch', 'Dinner', 'Snacks']) {
         final finder = find.text(title);
@@ -1771,7 +2020,7 @@ void main() {
           reason: '$title is truncated',
         );
         final card = tester.getRect(
-          find.ancestor(of: finder, matching: find.byType(TodayMealCard)),
+          find.ancestor(of: finder, matching: find.byType(TodayMealSection)),
         );
         final rect = tester.getRect(finder);
         expect(rect.left, greaterThanOrEqualTo(card.left));
@@ -1779,37 +2028,5 @@ void main() {
       }
       expect(tester.takeException(), isNull);
     });
-  });
-
-  testWidgets('a single-entry day says "1 entry"', (tester) async {
-    final dio = Dio();
-    dio.interceptors.add(
-      InterceptorsWrapper(
-        onRequest: (options, handler) {
-          handler.resolve(
-            Response(
-              requestOptions: options,
-              statusCode: 200,
-              data: _dayPayload(date: _todayKey(), kcal: 300),
-            ),
-          );
-        },
-      ),
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: LuminaHealthTheme.dark(),
-        home: NutritionTodayPage(
-          accessToken: 'token',
-          onLogout: () async {},
-          nutritionApi: NutritionApiService(accessToken: 'token', dio: dio),
-          localStore: InMemoryNutritionStore(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('1 entry', skipOffstage: false), findsOneWidget);
-    expect(find.text('1 entries', skipOffstage: false), findsNothing);
   });
 }

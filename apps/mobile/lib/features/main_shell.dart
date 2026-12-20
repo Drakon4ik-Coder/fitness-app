@@ -198,12 +198,12 @@ class _ShellNavBar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
-        border: Border(top: BorderSide(color: AppPalette.of(context).hairline)),
+        color: scheme.surfaceContainerLow,
+        border: Border(top: BorderSide(color: scheme.outline)),
       ),
       child: SafeArea(
         top: false,
-        // No fixed bar height: each item enforces a 64px minimum but grows
+        // No fixed bar height: each item enforces a 52px minimum but grows
         // with the label at large system font sizes (KAN-62).
         child: Row(
           children: [
@@ -212,6 +212,11 @@ class _ShellNavBar extends StatelessWidget {
               label: 'Nutrition',
               selected: index == 0,
               onTap: () => onSelect(0),
+            ),
+            Container(
+              width: 1,
+              height: 52,
+              color: AppPalette.of(context).hairline,
             ),
             _ShellNavItem(
               asset: 'assets/bar/settings.svg',
@@ -242,9 +247,7 @@ class _ShellNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = selected
-        ? theme.colorScheme.primary
-        : theme.colorScheme.onSurfaceVariant;
+    final scheme = theme.colorScheme;
     return Expanded(
       child: Semantics(
         button: true,
@@ -255,28 +258,50 @@ class _ShellNavItem extends StatelessWidget {
           // The Semantics wrapper above carries the label; excluding the
           // child keeps TalkBack from announcing it twice.
           child: ExcludeSemantics(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 64),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SvgPicture.asset(
-                      asset,
-                      height: 24,
-                      colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 52),
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(
+                    width: 2,
+                    color: scheme.primary.withValues(alpha: selected ? 1 : 0),
+                  ),
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SvgPicture.asset(
+                    asset,
+                    height: 18,
+                    colorFilter: ColorFilter.mode(
+                      selected ? scheme.primary : scheme.onSurfaceVariant,
+                      BlendMode.srcIn,
                     ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Flexible(
+                    child: Text(
                       label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(color: color),
+                      style:
+                          (selected
+                                  ? theme.textTheme.titleLarge
+                                  : theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w500,
+                                    ))
+                              ?.copyWith(
+                                fontSize: 14,
+                                letterSpacing: 0,
+                                color: selected
+                                    ? scheme.onSurface
+                                    : scheme.onSurfaceVariant,
+                              ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),

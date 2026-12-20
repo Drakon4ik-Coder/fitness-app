@@ -131,7 +131,7 @@ void main() {
     expect(_navLabelText('Settings'), findsOneWidget);
   });
 
-  testWidgets('nav bar grows past its 64px floor at max text scale', (
+  testWidgets('nav bar grows past its 52px floor at max text scale', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1170, 2532);
@@ -153,6 +153,6 @@ void main() {
           matching: find.byType(InkWell),
         )
         .first;
-    expect(tester.getSize(item).height, greaterThan(64));
+    expect(tester.getSize(item).height, greaterThan(52));
   });
 }

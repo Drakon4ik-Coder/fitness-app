@@ -59,6 +59,64 @@ class AppPalette extends ThemeExtension<AppPalette> {
 
   bool get isLight => scheme.brightness == Brightness.light;
 
+  /// Lines that carry information, such as the connectors in the meal list.
+  /// Unlike [hairline] these must be seen, so they keep 3:1 on the page and on
+  /// panels.
+  Color get guide => _guide(0.31);
+
+  /// Stronger [guide] for dashed outlines, which lose weight to their gaps.
+  Color get guideStrong => _guide(0.52);
+
+  // The light themes' outlines are fainter, so the mix starts at the design's
+  // value and only goes as far towards the text colour as it has to.
+  Color _guide(double mix) => _mixUntil(
+    scheme.outline,
+    scheme.onSurfaceVariant,
+    from: mix,
+    ratio: 3,
+    on: [scheme.surface, scheme.surfaceContainerLow],
+  );
+
+  /// [accent] made readable as text on panels, changed no more than needed.
+  Color accentText(Color accent) => _mixUntil(
+    accent,
+    scheme.onSurface,
+    from: 0,
+    ratio: 4.5,
+    on: [scheme.surfaceContainerLow],
+  );
+
+  /// Text colour for something filled with [fill]. The theme's own colours
+  /// come first; mid-tone fills need black or white, one of which always
+  /// clears 4.5:1.
+  Color onFill(Color fill) => [
+    scheme.surface,
+    scheme.onSurface,
+    Colors.black,
+    Colors.white,
+  ].firstWhere((color) => _contrast(color, fill) >= 4.5);
+
+  static Color _mixUntil(
+    Color a,
+    Color b, {
+    required double from,
+    required double ratio,
+    required List<Color> on,
+  }) {
+    for (var t = from; t < 1; t += 0.04) {
+      final color = Color.lerp(a, b, t)!;
+      if (on.every((bg) => _contrast(color, bg) >= ratio)) return color;
+    }
+    return b;
+  }
+
+  /// WCAG contrast ratio.
+  static double _contrast(Color a, Color b) {
+    final la = a.computeLuminance() + 0.05;
+    final lb = b.computeLuminance() + 0.05;
+    return la > lb ? la / lb : lb / la;
+  }
+
   /// Backdrop tint of the primary colour, invisible in flat themes.
   Color ambientGlow(double opacity) =>
       scheme.primary.withValues(alpha: glows ? opacity : 0);

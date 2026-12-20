@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../../core/auth_interceptor.dart';
 import '../../ui_components/ui_components.dart';
-import '../../ui_system/app_palette.dart';
 import '../../ui_system/tokens.dart';
 import 'add_food_page.dart';
 import 'data/api_exceptions.dart';
@@ -22,11 +22,12 @@ import 'food_detail_page.dart';
 import 'meal_suggestion.dart';
 import 'nutrition_detail_page.dart';
 import 'widgets/amount_sheet.dart' show mealTypeAccent, mealTypeIcon;
-import 'widgets/focus_nutrients_card.dart';
+import 'widgets/calorie_ring.dart';
+import 'widgets/focus_nutrient_rows.dart';
 import 'widgets/meal_detail_sheet.dart';
 import 'widgets/today_date_bar.dart';
 import 'widgets/today_hero.dart';
-import 'widgets/today_meal_cards.dart';
+import 'widgets/today_meals.dart';
 
 class NutritionTodayPage extends StatefulWidget {
   const NutritionTodayPage({
@@ -94,6 +95,11 @@ class _NutritionTodayPageState extends State<NutritionTodayPage> {
   // Per-meal windows learned from the user's own history; null until loaded (or
   // if the fetch fails), in which case the smart guess uses population defaults.
   Map<MealType, MealWindow>? _mealWindows;
+  // Meal highlighted on the ring and in the list.
+  MealType? _selectedMeal;
+  final Map<MealType, GlobalKey> _mealKeys = {
+    for (final meal in MealType.values) meal: GlobalKey(),
+  };
   Timer? _spinnerTimer;
   bool _showSpinner = false;
   String? _errorMessage;
@@ -414,9 +420,7 @@ class _NutritionTodayPageState extends State<NutritionTodayPage> {
     if (next.isAfter(today)) {
       return;
     }
-    setState(() {
-      _selectedDate = next;
-    });
+    _showDate(next);
     _loadDay();
   }
 
@@ -430,17 +434,21 @@ class _NutritionTodayPageState extends State<NutritionTodayPage> {
     );
     if (picker == null) return;
     if (picker == _selectedDate) return;
-    setState(() {
-      _selectedDate = picker;
-    });
+    _showDate(picker);
     await _loadDay();
   }
 
   void _setTodayDate() {
-    setState(() {
-      _selectedDate = DateUtils.dateOnly(DateTime.now());
-    });
+    _showDate(DateUtils.dateOnly(DateTime.now()));
     _loadDay();
+  }
+
+  /// Switches the page to [date], whose meals start with none highlighted.
+  void _showDate(DateTime date) {
+    setState(() {
+      _selectedDate = date;
+      _selectedMeal = null;
+    });
   }
 
   String _dateLabel() {
@@ -462,7 +470,9 @@ class _NutritionTodayPageState extends State<NutritionTodayPage> {
       'Nov',
       'Dec',
     ];
-    return '${months[_selectedDate.month - 1]} ${_selectedDate.day}';
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return '${days[_selectedDate.weekday - 1]}, '
+        '${months[_selectedDate.month - 1]} ${_selectedDate.day}';
   }
 
   Future<void> _openAddFoodSheet(
@@ -511,7 +521,7 @@ class _NutritionTodayPageState extends State<NutritionTodayPage> {
     // there whenever anything was logged so the freshly logged copies are
     // on screen.
     if (loggedAny && !DateUtils.isSameDay(_selectedDate, date)) {
-      setState(() => _selectedDate = date);
+      _showDate(date);
     }
     // Reload even when nothing was logged: a no-op refetch when unchanged.
     await _loadDay();
@@ -743,7 +753,7 @@ class _NutritionTodayPageState extends State<NutritionTodayPage> {
   List<MealSummary> _buildMealSummaries() {
     final Map<String, List<NutritionEntry>> meals = _dayLog?.meals ?? {};
     return [
-      for (final meal in MealType.values)
+      for (final meal in _mealOrder)
         MealSummary(
           name: meal.label,
           mealType: meal,
@@ -754,208 +764,223 @@ class _NutritionTodayPageState extends State<NutritionTodayPage> {
     ];
   }
 
+  /// Highlights a meal on the ring and in the list; a second tap clears it.
+  void _toggleMeal(MealType meal) {
+    setState(() => _selectedMeal = _selectedMeal == meal ? null : meal);
+  }
+
+  /// A tap on the ring can pick a meal that is scrolled out of view, so the
+  /// list follows. The meal's own badge doesn't need this: it is under the
+  /// finger already.
+  void _toggleMealFromRing(MealType meal) {
+    _toggleMeal(meal);
+    if (_selectedMeal != null) _scrollToMeal(meal);
+  }
+
+  /// Scrolls just far enough to show the whole meal, or its top when it is
+  /// taller than the list. A meal already in view stays where it is.
+  void _scrollToMeal(MealType meal) {
+    final mealContext = _mealKeys[meal]?.currentContext;
+    final section = mealContext?.findRenderObject();
+    if (mealContext == null || section == null) return;
+    final position = Scrollable.of(mealContext).position;
+    // Both offsets already allow for the fixed summary above the list.
+    final viewport = RenderAbstractViewport.of(section);
+    final atTop = viewport.getOffsetToReveal(section, 0).offset;
+    final atBottom = viewport.getOffsetToReveal(section, 1).offset;
+    final target =
+        (atBottom > atTop ? atTop : position.pixels.clamp(atBottom, atTop))
+            .clamp(position.minScrollExtent, position.maxScrollExtent);
+    if (target == position.pixels) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      position.jumpTo(target);
+    } else {
+      unawaited(
+        position.animateTo(
+          target,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final totals = _dayLog?.totals;
+    final scheme = Theme.of(context).colorScheme;
+    final meals = _buildMealSummaries();
     // Derived from the entries, not totals.kcal: the ring must equal the sum
-    // of the meal cards, which round per entry (KAN-99).
-    final eatenKcal = displayKcalTotal(
-      _dayLog?.meals.values.expand((list) => list) ?? const <NutritionEntry>[],
-    );
-    final int? burnedKcal = _burnedKcal;
-    // Exercise adds to the day's budget; "remaining" can go negative, which
-    // we surface as an over-budget amount rather than clamping to zero.
-    final int kcalBudget = _calorieGoal + (burnedKcal ?? 0);
-    final int kcalRemaining = kcalBudget - eatenKcal;
-    final bool kcalOver = kcalRemaining < 0;
-    final int kcalCenterValue = kcalRemaining.abs();
-    final double ringProgress = kcalBudget > 0
-        ? (eatenKcal / kcalBudget).clamp(0.0, 1.0).toDouble()
-        : 0.0;
-    final Color ringColor = kcalOver
-        ? AppPalette.of(context).warning
-        : scheme.primary;
-    final focusSummaries = _buildFocusSummaries(totals);
-    final mealSummaries = _buildMealSummaries();
-    final isToday = DateUtils.isSameDay(_selectedDate, DateTime.now());
-
-    // Calculate total entries
-    final totalEntries =
-        _dayLog?.meals.values.fold<int>(0, (sum, list) => sum + list.length) ??
-        0;
+    // of the meals, which round per entry (KAN-99).
+    final eatenKcal = meals.fold(0, (sum, meal) => sum + meal.totalKcal);
+    final slices = ringSlices({
+      for (final meal in meals) meal.mealType: meal.totalKcal,
+    }, _calorieGoal - eatenKcal);
+    // A selected meal can lose its last food, and an empty meal has nothing
+    // to highlight.
+    final selectedMeal = meals
+        .where((m) => m.mealType == _selectedMeal && m.entries.isNotEmpty)
+        .firstOrNull;
 
     return AppScaffold(
       safeArea: false,
       padding: EdgeInsets.zero,
-      body: Container(
-        decoration: BoxDecoration(color: scheme.surface),
-        child: Stack(
-          children: [
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: MediaQuery.sizeOf(context).height * 0.6,
-              child: Container(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: Alignment.topCenter,
-                    radius: 1.0,
-                    colors: [
-                      AppPalette.of(context).ambientGlow(0.08),
-                      Colors.transparent,
-                    ],
-                    stops: const [0.0, 0.65],
+      body: ColoredBox(
+        // Continues the top bar behind the status bar.
+        color: scheme.surfaceContainerLow,
+        child: SafeArea(
+          child: ColoredBox(
+            color: scheme.surface,
+            // Manual re-sync after connectivity returns (KAN-55). The
+            // always-scrollable physics keep the gesture available even
+            // when the day's content fits on one screen.
+            child: RefreshIndicator(
+              onRefresh: _loadDay,
+              child: CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                // Android's overscroll effect stretches the whole view, and
+                // the fixed summary must not move.
+                scrollBehavior: ScrollConfiguration.of(
+                  context,
+                ).copyWith(overscroll: false),
+                slivers: [
+                  TodayDateBar(
+                    dateLabel: _dateLabel(),
+                    isToday: _isToday,
+                    showSpinner: _showSpinner,
+                    onPreviousDay: () => _changeDate(-1),
+                    onNextDay: () => _changeDate(1),
+                    onPickDate: () => _pickDate(context),
+                    onSetToday: _setTodayDate,
                   ),
-                ),
+                  SliverPinnedIfRoom(
+                    minRoom: _minMealsHeight,
+                    child: _buildSummary(
+                      context,
+                      slices: slices,
+                      eatenKcal: eatenKcal,
+                      selectedMeal: selectedMeal,
+                    ),
+                  ),
+                  const SliverToBoxAdapter(
+                    child: SizedBox(height: AppSpacing.sm),
+                  ),
+                  _buildMeals(
+                    meals,
+                    slices: slices,
+                    selected: selectedMeal?.mealType,
+                  ),
+                  const SliverToBoxAdapter(
+                    child: SizedBox(height: AppSpacing.xxl),
+                  ),
+                ],
               ),
             ),
-            SafeArea(
-              // Manual re-sync after connectivity returns (KAN-55). The
-              // always-scrollable physics keep the gesture available even
-              // when the day's content fits on one screen.
-              child: RefreshIndicator(
-                onRefresh: _loadDay,
-                child: CustomScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  slivers: [
-                    // Wordmark scrolls away with the content; only the compact
-                    // date bar below stays pinned (KAN-34).
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: AppSpacing.xs),
-                        child: Center(
-                          child: Text(
-                            'SYMBIO',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: scheme.primary.withValues(alpha: 0.6),
-                              letterSpacing: 2.0,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 10,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    TodayDateBar(
-                      dateLabel: _dateLabel(),
-                      isToday: isToday,
-                      showSpinner: _showSpinner,
-                      onPreviousDay: () => _changeDate(-1),
-                      onNextDay: () => _changeDate(1),
-                      onPickDate: () => _pickDate(context),
-                      onSetToday: _setTodayDate,
-                    ),
-                    if (_pendingSyncCount > 0)
-                      SliverToBoxAdapter(
-                        child: PendingSyncChip(count: _pendingSyncCount),
-                      ),
-                    if (_errorMessage != null)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            AppSpacing.lg,
-                            AppSpacing.sm,
-                            AppSpacing.lg,
-                            AppSpacing.sm,
-                          ),
-                          child: InlineBanner(
-                            message: _errorMessage!,
-                            tone: InlineBannerTone.error,
-                            actionLabel: 'Retry',
-                            onAction: _loadDay,
-                          ),
-                        ),
-                      ),
-                    // Hero Biometric Section
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.lg,
-                          vertical: AppSpacing.md,
-                        ),
-                        child: TodayHeroSection(
-                          ringProgress: ringProgress,
-                          ringColor: ringColor,
-                          kcalOver: kcalOver,
-                          kcalCenterValue: kcalCenterValue,
-                          eatenKcal: eatenKcal,
-                          burnedKcal: burnedKcal,
-                          onAddFood: () => _openAddFoodSheet(context),
-                        ),
-                      ),
-                    ),
-                    // Macro Breakdown
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.lg,
-                          vertical: AppSpacing.md,
-                        ),
-                        child: FocusNutrientsCard(
-                          summaries: focusSummaries,
-                          warnNutrients: _warnNutrients,
-                        ),
-                      ),
-                    ),
-                    // Full nutrient breakdown entry point
-                    SliverToBoxAdapter(
-                      child: ViewFullNutrientsLink(
-                        onTap: () => _openNutrientDetail(context),
-                      ),
-                    ),
-                    SliverToBoxAdapter(
-                      child: DailyLogsHeader(totalEntries: totalEntries),
-                    ),
-                    SliverList(
-                      delegate: SliverChildBuilderDelegate((context, index) {
-                        final meal = mealSummaries[index];
-                        final canCopy =
-                            meal.entries.isEmpty &&
-                            !_copyingMeals.contains(meal.mealType) &&
-                            _copyableFromPreviousDay(meal.mealType).isNotEmpty;
-                        return Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            AppSpacing.lg,
-                            index == 0 ? 0 : AppSpacing.md,
-                            AppSpacing.lg,
-                            0,
-                          ),
-                          child: TodayMealCard(
-                            meal: meal,
-                            onTap: () => _openMealDetails(context, meal),
-                            onAddFood: () => _openAddFoodSheet(
-                              context,
-                              initialMeal: meal.mealType,
-                            ),
-                            onCopyPreviousDay: canCopy
-                                ? () => _copyMealFromPreviousDay(meal.mealType)
-                                : null,
-                            copyPreviousDayLabel: isToday
-                                ? 'Copy from yesterday'
-                                : 'Copy from previous day',
-                          ),
-                        );
-                      }, childCount: mealSummaries.length),
-                    ),
-                    const SliverToBoxAdapter(
-                      child: SizedBox(height: AppSpacing.xxl),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
+      ),
+    );
+  }
+
+  bool get _isToday => DateUtils.isSameDay(_selectedDate, DateTime.now());
+
+  /// The panel under the top bar: notices, calorie ring, focus nutrients.
+  Widget _buildSummary(
+    BuildContext context, {
+    required List<RingSlice> slices,
+    required int eatenKcal,
+    required MealSummary? selectedMeal,
+  }) {
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      child: Column(
+        children: [
+          if (_pendingSyncCount > 0) PendingSyncChip(count: _pendingSyncCount),
+          if (_errorMessage != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.lg,
+                vertical: AppSpacing.sm,
+              ),
+              child: InlineBanner(
+                message: _errorMessage!,
+                tone: InlineBannerTone.error,
+                actionLabel: 'Retry',
+                onAction: _loadDay,
+              ),
+            ),
+          TodayHeroSection(
+            slices: slices,
+            eatenKcal: eatenKcal,
+            goalKcal: _calorieGoal,
+            selectedMeal: selectedMeal,
+            onMealTap: _toggleMealFromRing,
+            onAddFood: () =>
+                _openAddFoodSheet(context, initialMeal: selectedMeal?.mealType),
+          ),
+          FocusNutrientsPanel(
+            summaries: _buildFocusSummaries(_dayLog?.totals),
+            warnNutrients: _warnNutrients,
+            onViewAll: () => _openNutrientDetail(context),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMeals(
+    List<MealSummary> meals, {
+    required List<RingSlice> slices,
+    required MealType? selected,
+  }) {
+    Widget section(int index) {
+      final meal = meals[index];
+      final type = meal.mealType;
+      final canCopy =
+          meal.entries.isEmpty &&
+          !_copyingMeals.contains(type) &&
+          _copyableFromPreviousDay(type).isNotEmpty;
+      return TodayMealSection(
+        key: _mealKeys[type],
+        meal: meal,
+        slice: slices.where((slice) => slice.meal == type).firstOrNull,
+        selected: selected == type,
+        dimmed: selected != null && selected != type,
+        // The highlighted meal has its own outline on both sides.
+        showDivider:
+            index > 0 &&
+            selected != type &&
+            (selected == null || selected != meals[index - 1].mealType),
+        onSelect: () => _toggleMeal(type),
+        onEdit: () => _openMealDetails(context, meal),
+        onAddFood: () => _openAddFoodSheet(context, initialMeal: type),
+        onCopyPreviousDay: canCopy
+            ? () => _copyMealFromPreviousDay(type)
+            : null,
+        copyPreviousDayLabel: _isToday
+            ? 'Copy from yesterday'
+            : 'Copy from previous day',
+      );
+    }
+
+    // Built eagerly, not as a lazy list: a ring tap must be able to scroll to
+    // a meal that is off screen, and there are only four.
+    return SliverToBoxAdapter(
+      child: Column(
+        children: [for (var i = 0; i < meals.length; i++) section(i)],
       ),
     );
   }
 }
 
-/// Burned-kcal source (KAN-37). Null means no activity tracking is configured,
-/// which hides the BURNED stat entirely — a permanently-zero figure reads as
-/// broken. When an activity integration lands, supply its value here and the
-/// stat re-enables with no layout rework.
-const int? _burnedKcal = null;
+/// Below this, about one meal with two foods, the summary scrolls with the
+/// meals instead of staying fixed above them.
+const double _minMealsHeight = 160;
+
+/// The order of the ring and the list. Fixed, so a meal never jumps when it
+/// gets its first food; dinner is last because it is usually logged last.
+const List<MealType> _mealOrder = [
+  MealType.breakfast,
+  MealType.lunch,
+  MealType.snacks,
+  MealType.dinner,
+];

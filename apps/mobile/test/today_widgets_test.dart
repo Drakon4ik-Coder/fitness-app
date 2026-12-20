@@ -1,7 +1,7 @@
 import 'package:fitness_app/features/nutrition/data/nutrient_catalog.dart';
-import 'package:fitness_app/features/nutrition/widgets/focus_nutrients_card.dart';
+import 'package:fitness_app/features/nutrition/widgets/focus_nutrient_rows.dart';
 import 'package:fitness_app/features/nutrition/widgets/today_date_bar.dart';
-import 'package:fitness_app/features/nutrition/widgets/today_meal_cards.dart';
+import 'package:fitness_app/ui_system/app_palette.dart';
 import 'package:fitness_app/ui_system/lumina_health_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,10 +41,10 @@ const _saturatedFat = NutrientSpec(
   dailyTarget: 20,
 );
 
-/// Pumps [card] on a 390x844 phone at [textScale].
-Future<void> _pumpCardOnPhone(
+/// Pumps [rows] on a 390x844 phone at [textScale].
+Future<void> _pumpOnPhone(
   WidgetTester tester,
-  Widget card, {
+  Widget rows, {
   double textScale = 1.0,
 }) async {
   tester.view.physicalSize = const Size(390, 844);
@@ -56,16 +56,10 @@ Future<void> _pumpCardOnPhone(
         size: const Size(390, 844),
         textScaler: TextScaler.linear(textScale),
       ),
-      child: _host(Padding(padding: const EdgeInsets.all(16), child: card)),
+      child: _host(Padding(padding: const EdgeInsets.all(16), child: rows)),
     ),
   );
 }
-
-/// Top edge of every focus tile's progress bar, left to right.
-List<double> _barTops(WidgetTester tester) => [
-  for (final element in find.byType(LinearProgressIndicator).evaluate())
-    tester.getRect(find.byWidget(element.widget)).top,
-];
 
 void main() {
   testWidgets('PendingSyncChip pluralizes its count', (tester) async {
@@ -76,133 +70,139 @@ void main() {
     expect(find.text('3 changes waiting to sync'), findsOneWidget);
   });
 
-  testWidgets('DailyLogsHeader shows the day entry count', (tester) async {
-    await tester.pumpWidget(_host(const DailyLogsHeader(totalEntries: 4)));
-    expect(find.text('4 entries'), findsOneWidget);
-  });
+  group('FocusNutrientRows', () {
+    const everyLength = [
+      FocusSummary(spec: _protein, amount: 60),
+      FocusSummary(spec: _saturatedFat, amount: 12),
+      FocusSummary(spec: _fat, amount: 31),
+    ];
 
-  testWidgets('DailyLogsHeader pluralizes its count', (tester) async {
-    await tester.pumpWidget(_host(const DailyLogsHeader(totalEntries: 1)));
-    expect(find.text('1 entry'), findsOneWidget);
+    Future<void> pumpRow(
+      WidgetTester tester,
+      FocusSummary summary, {
+      Set<String> warn = const {},
+    }) => tester.pumpWidget(
+      _host(FocusNutrientRows(summaries: [summary], warnNutrients: warn)),
+    );
 
-    await tester.pumpWidget(_host(const DailyLogsHeader(totalEntries: 2)));
-    expect(find.text('2 entries'), findsOneWidget);
+    List<Rect> bars(WidgetTester tester) => [
+      for (final element in find.byKey(const Key('goalBar')).evaluate())
+        tester.getRect(find.byWidget(element.widget)),
+    ];
 
-    await tester.pumpWidget(_host(const DailyLogsHeader(totalEntries: 0)));
-    expect(find.text('0 entries'), findsOneWidget);
-  });
-
-  group('FocusNutrientsCard status line', () {
-    Future<void> pumpTile(WidgetTester tester, FocusSummary summary) {
-      return tester.pumpWidget(
-        _host(FocusNutrientsCard(summaries: [summary], warnNutrients: {})),
-      );
-    }
-
-    testWidgets('under goal reads as amount left', (tester) async {
-      await pumpTile(tester, const FocusSummary(spec: _protein, amount: 60));
-      expect(find.text('40g left'), findsOneWidget);
+    testWidgets('each state is spelled out for screen readers', (tester) async {
+      final handle = tester.ensureSemantics();
+      for (final (summary, warn, label) in [
+        (
+          const FocusSummary(spec: _protein, amount: 60),
+          <String>{},
+          'Protein, 60 of 100 g, 40 g left',
+        ),
+        (
+          const FocusSummary(spec: _protein, amount: 120),
+          <String>{},
+          'Protein, 120 of 100 g, goal reached',
+        ),
+        (
+          const FocusSummary(spec: _fat, amount: 82),
+          {'fat'},
+          'Fat, 82 of 70 g, 12 g over goal',
+        ),
+        (
+          const FocusSummary(spec: _protein, amount: null),
+          <String>{},
+          'Protein, no data',
+        ),
+        (
+          const FocusSummary(spec: _protein, amount: 120, incomplete: true),
+          <String>{},
+          'Protein, 120 of 100 g, incomplete, some foods did not report it',
+        ),
+      ]) {
+        await pumpRow(tester, summary, warn: warn);
+        expect(find.bySemanticsLabel(label), findsOneWidget, reason: label);
+      }
+      handle.dispose();
     });
 
-    testWidgets('over goal shows the overshoot', (tester) async {
-      await pumpTile(tester, const FocusSummary(spec: _protein, amount: 120));
-      expect(find.textContaining('+20g'), findsOneWidget);
-      expect(find.textContaining('left'), findsNothing);
-    });
-
-    testWidgets('an incomplete total is marked as an estimate, never over', (
+    testWidgets('an incomplete total is marked as an estimate, never reached', (
       tester,
     ) async {
-      await pumpTile(
+      await pumpRow(
         tester,
         const FocusSummary(spec: _protein, amount: 120, incomplete: true),
       );
-      expect(find.text('incomplete'), findsOneWidget);
-      expect(find.text('~120g'), findsOneWidget);
-      expect(find.textContaining('+20g'), findsNothing);
+      expect(find.text('~120 / 100 g'), findsOneWidget);
+      expect(find.byIcon(Icons.check), findsNothing);
     });
 
-    testWidgets('no reported amount reads as no data', (tester) async {
-      await pumpTile(tester, const FocusSummary(spec: _protein, amount: null));
-      expect(find.text('no data'), findsOneWidget);
-      expect(find.text('—'), findsOneWidget);
-    });
-  });
-
-  group('FocusNutrientsCard layout', () {
-    testWidgets('a long label stacks every tile so the bars stay level', (
+    testWidgets('going over recolours the bar; the rest is opt-in', (
       tester,
     ) async {
-      // "SATURATED FAT" plus its value can't share a third of a phone's
-      // width, while "FAT 31g" can. Deciding per tile left the saturated-fat
-      // bar a line lower than its neighbours'.
-      await _pumpCardOnPhone(
-        tester,
-        const FocusNutrientsCard(
-          summaries: [
-            FocusSummary(spec: _protein, amount: 60),
-            FocusSummary(spec: _saturatedFat, amount: 12),
-            FocusSummary(spec: _fat, amount: 31),
-          ],
-          warnNutrients: {},
-        ),
-      );
-
-      final tops = _barTops(tester);
-      expect(tops, hasLength(3));
-      expect(tops.toSet(), hasLength(1));
-      // Level bars alone would also pass if every tile stayed on one line and
-      // shrank; check that each tile really stacked its value under its label.
-      for (final (label, value) in [
-        ('PROTEIN', '60g'),
-        ('SATURATED FAT', '12g'),
-        ('FAT', '31g'),
-      ]) {
-        final labelRect = tester.getRect(find.text(label));
-        final valueRect = tester.getRect(find.text(value));
+      Future<void> expectBar(
+        FocusSummary summary,
+        Color Function(AppPalette) color, {
+        Set<String> warn = const {},
+        required int warnings,
+      }) async {
+        await pumpRow(tester, summary, warn: warn);
+        final bar = find.byKey(const Key('goalBar'));
         expect(
-          valueRect.top,
-          greaterThanOrEqualTo(labelRect.bottom),
-          reason: label,
+          bar,
+          paints
+            ..rect()
+            ..rect(color: color(AppPalette.of(tester.element(bar)))),
+        );
+        expect(
+          find.byIcon(Icons.warning_amber_rounded),
+          findsNWidgets(warnings),
         );
       }
+
+      const fatOver = FocusSummary(spec: _fat, amount: 82);
+      await expectBar(fatOver, (p) => p.warning, warnings: 0);
+      await expectBar(fatOver, (p) => p.warning, warn: {'fat'}, warnings: 1);
+      await expectBar(
+        const FocusSummary(spec: _fat, amount: 70),
+        (p) => p.scheme.onSurfaceVariant,
+        warnings: 0,
+      );
+      // Reaching a protein target is a win, not an overrun.
+      await expectBar(
+        const FocusSummary(spec: _protein, amount: 120),
+        (p) => p.scheme.onSurfaceVariant,
+        warnings: 0,
+      );
+    });
+
+    testWidgets('all bars share one goal line, whatever the names', (
+      tester,
+    ) async {
+      await _pumpOnPhone(
+        tester,
+        const FocusNutrientRows(summaries: everyLength, warnNutrients: {}),
+      );
+      expect(bars(tester), hasLength(3));
+      expect(bars(tester).map((bar) => (bar.left, bar.right)).toSet(), [
+        (bars(tester).first.left, bars(tester).first.right),
+      ]);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('label and value share a line when every tile fits', (
+    testWidgets('bars drop below the text when it is enlarged (KAN-40)', (
       tester,
     ) async {
-      await _pumpCardOnPhone(
+      await _pumpOnPhone(
         tester,
-        const FocusNutrientsCard(
-          summaries: [FocusSummary(spec: _fat, amount: 31)],
-          warnNutrients: {},
-        ),
-      );
-
-      final label = tester.getRect(find.text('FAT'));
-      final value = tester.getRect(find.text('31g'));
-      expect(value.top, label.top);
-      expect(value.left, greaterThan(label.right));
-    });
-
-    testWidgets('at 2x text every bar stays level too (KAN-40)', (
-      tester,
-    ) async {
-      await _pumpCardOnPhone(
-        tester,
-        const FocusNutrientsCard(
-          summaries: [
-            FocusSummary(spec: _protein, amount: 60),
-            FocusSummary(spec: _fat, amount: 31),
-            FocusSummary(spec: _saturatedFat, amount: 12),
-          ],
-          warnNutrients: {},
-        ),
+        const FocusNutrientRows(summaries: everyLength, warnNutrients: {}),
         textScale: 2.0,
       );
-
-      expect(_barTops(tester).toSet(), hasLength(1));
+      final all = bars(tester);
+      expect(all.map((bar) => bar.width).toSet(), {358.0});
+      expect(
+        all.first.top,
+        greaterThanOrEqualTo(tester.getRect(find.text('Protein')).bottom),
+      );
       expect(tester.takeException(), isNull);
     });
   });
