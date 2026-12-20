@@ -12,6 +12,30 @@ double _contrast(Color a, Color b) {
   return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
 }
 
+/// Distance between two colours as people see them (CIE76). Contrast only
+/// compares brightness, which says nothing about orange against green.
+double _difference(Color a, Color b) {
+  List<double> lab(Color color) {
+    double linear(double v) => v <= 0.04045
+        ? v / 12.92
+        : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
+    double curve(double t) =>
+        t > 0.008856 ? math.pow(t, 1 / 3).toDouble() : 7.787 * t + 16 / 116;
+    final (r, g, b) = (linear(color.r), linear(color.g), linear(color.b));
+    final x = curve((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505);
+    final y = curve(0.2126 * r + 0.7152 * g + 0.0722 * b);
+    final z = curve((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089);
+    return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+  }
+
+  final (p, q) = (lab(a), lab(b));
+  return math.sqrt(
+    [
+      for (var i = 0; i < 3; i++) math.pow(p[i] - q[i], 2),
+    ].fold(0, (s, d) => s + d),
+  );
+}
+
 void main() {
   test('Sardine Tin is the default; unknown ids fall back to it', () {
     expect(AppPalettes.defaultPalette.name, 'Sardine Tin');
@@ -65,7 +89,14 @@ void main() {
       });
 
       test('text is readable on filled elements', () {
-        expect(_contrast(s.onPrimary, s.primary), greaterThanOrEqualTo(4.5));
+        for (final (text, fill) in [
+          (s.onPrimary, s.primary),
+          (s.onSecondary, s.secondary),
+          (s.onTertiary, s.tertiary),
+          (s.onError, s.error),
+        ]) {
+          expect(_contrast(text, fill), greaterThanOrEqualTo(4.5));
+        }
         expect(
           _contrast(s.onSecondaryContainer, s.secondaryContainer),
           greaterThanOrEqualTo(4.5),
@@ -74,6 +105,30 @@ void main() {
           _contrast(s.onErrorContainer, s.errorContainer),
           greaterThanOrEqualTo(4.5),
         );
+      });
+
+      test('accent text and the search hint are readable', () {
+        for (final accent in palette.focusAccents) {
+          for (final bg in [s.surfaceContainerLow, s.surfaceContainerHigh]) {
+            expect(
+              _contrast(palette.accentText(accent), bg),
+              greaterThanOrEqualTo(4.5),
+              reason: '$accent on $bg',
+            );
+          }
+        }
+        final effects = LuminaHealthTheme.fromPalette(
+          palette,
+        ).extension<LuminaHealthEffects>()!;
+        final field = Color.alphaBlend(
+          s.onSurface.withValues(alpha: effects.glassOverlayOpacity),
+          s.surface,
+        );
+        expect(_contrast(s.onSurfaceVariant, field), greaterThanOrEqualTo(4.5));
+      });
+
+      test('over goal looks different from the primary colour', () {
+        expect(_difference(s.primary, palette.warning), greaterThan(25));
       });
 
       // WCAG AA: 3:1 for icons and graphics (bars, meal icons).

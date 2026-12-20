@@ -143,7 +143,7 @@ class _DayStepper extends StatelessWidget {
               // arrows must stay put so repeated taps keep stepping instead of
               // landing on the date.
               width: MediaQuery.textScalerOf(context).scale(118),
-              height: 44,
+              height: 48,
               child: Center(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,

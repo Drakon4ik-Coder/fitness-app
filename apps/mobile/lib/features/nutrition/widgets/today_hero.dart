@@ -103,7 +103,10 @@ class _CentreFigures extends StatelessWidget {
       label: meal != null
           ? '${meal.name}, ${meal.totalKcal} kilocalories'
           : '${remaining.abs()} kilocalories ${over ? 'over goal' : 'left'}',
-      value: '$percent percent of $goalKcal kilocalorie goal used',
+      // The day's share would be read as the selected meal's.
+      value: meal == null
+          ? '$percent percent of $goalKcal kilocalorie goal used'
+          : null,
       liveRegion: meal != null,
       excludeSemantics: true,
       child: Column(

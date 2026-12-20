@@ -1090,6 +1090,29 @@ void main() {
       expect(tester.getRect(find.byType(CalorieRing)), ring);
     });
 
+    testWidgets('at 2x text it stays only when meals keep enough room', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      await pumpAt(tester, const Size(390, 1200));
+      final summaryEnd = tester
+          .getRect(find.byType(FocusNutrientsPanel))
+          .bottom;
+
+      for (final (room, pinned) in [(220.0, true), (100.0, false)]) {
+        await pumpAt(tester, Size(390, summaryEnd + room));
+        final ring = tester.getRect(find.byType(CalorieRing)).top;
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -200));
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(find.byType(CalorieRing, skipOffstage: false)).top,
+          pinned ? ring : lessThan(ring - 100),
+          reason: '$room left',
+        );
+      }
+    });
+
     testWidgets('scrolls away when it would leave no room for meals', (
       tester,
     ) async {

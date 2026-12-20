@@ -205,26 +205,25 @@ class _ShellNavBar extends StatelessWidget {
         top: false,
         // No fixed bar height: each item enforces a 52px minimum but grows
         // with the label at large system font sizes (KAN-62).
-        child: Row(
-          children: [
-            _ShellNavItem(
-              asset: 'assets/bar/track.svg',
-              label: 'Nutrition',
-              selected: index == 0,
-              onTap: () => onSelect(0),
-            ),
-            Container(
-              width: 1,
-              height: 52,
-              color: AppPalette.of(context).hairline,
-            ),
-            _ShellNavItem(
-              asset: 'assets/bar/settings.svg',
-              label: 'Settings',
-              selected: index == 1,
-              onTap: () => onSelect(1),
-            ),
-          ],
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _ShellNavItem(
+                asset: 'assets/bar/track.svg',
+                label: 'Nutrition',
+                selected: index == 0,
+                onTap: () => onSelect(0),
+              ),
+              Container(width: 1, color: AppPalette.of(context).hairline),
+              _ShellNavItem(
+                asset: 'assets/bar/settings.svg',
+                label: 'Settings',
+                selected: index == 1,
+                onTap: () => onSelect(1),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -248,6 +247,8 @@ class _ShellNavItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    // Enlarged labels need the item's full width, so the icon moves above.
+    final stacked = MediaQuery.textScalerOf(context).scale(10) > 13;
     return Expanded(
       child: Semantics(
         button: true,
@@ -269,7 +270,8 @@ class _ShellNavItem extends StatelessWidget {
                   ),
                 ),
               ),
-              child: Row(
+              child: Flex(
+                direction: stacked ? Axis.vertical : Axis.horizontal,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   SvgPicture.asset(
@@ -280,7 +282,9 @@ class _ShellNavItem extends StatelessWidget {
                       BlendMode.srcIn,
                     ),
                   ),
-                  const SizedBox(width: AppSpacing.sm),
+                  SizedBox.square(
+                    dimension: stacked ? AppSpacing.xs : AppSpacing.sm,
+                  ),
                   Flexible(
                     child: Text(
                       label,

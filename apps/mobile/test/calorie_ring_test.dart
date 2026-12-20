@@ -2,6 +2,9 @@ import 'dart:math' as math;
 
 import 'package:fitness_app/features/nutrition/data/food_models.dart';
 import 'package:fitness_app/features/nutrition/widgets/calorie_ring.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -58,5 +61,46 @@ void main() {
         (meal: null, start: 0.0, sweep: turn),
       ]);
     }
+  });
+
+  testWidgets('a tap during the transition carries on from what is shown', (
+    tester,
+  ) async {
+    const boundary = Key('boundary');
+    Future<void> select(MealType? meal) => tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: RepaintBoundary(
+            key: boundary,
+            child: CalorieRing(
+              slices: ringSlices({
+                MealType.breakfast: 500,
+                MealType.lunch: 1000,
+              }, 500),
+              selectedMeal: meal,
+              onMealTap: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    Future<List<int>> pixels() async => (await tester.runAsync(() async {
+      final image = await tester
+          .renderObject<RenderRepaintBoundary>(find.byKey(boundary))
+          .toImage();
+      final data = await image.toByteData();
+      image.dispose();
+      return data!.buffer.asUint8List();
+    }))!;
+
+    await select(null);
+    final atRest = await pixels();
+    await select(MealType.lunch);
+    await tester.pump(const Duration(milliseconds: 60));
+    final midway = await pixels();
+    expect(listEquals(midway, atRest), isFalse);
+
+    await select(MealType.breakfast);
+    expect(listEquals(await pixels(), midway), isTrue);
   });
 }

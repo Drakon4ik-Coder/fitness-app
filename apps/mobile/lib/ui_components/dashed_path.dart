@@ -1,12 +1,22 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 /// [source] broken into dashes. Canvas can't dash a stroke itself, so the path
-/// is cut into [dash]-long pieces with [gap] between them.
+/// is cut into [dash]-long pieces with [gap] between them. On a closed outline
+/// both are stretched slightly to fit a whole number of times: otherwise a cut
+/// dash meets the first one and the two read as one long dash.
 Path dashPath(Path source, {required double dash, required double gap}) {
+  assert(dash > 0 && gap >= 0, 'a zero step would never reach the end');
   final dashed = Path();
   for (final metric in source.computeMetrics()) {
-    for (var at = 0.0; at < metric.length; at += dash + gap) {
-      dashed.addPath(metric.extractPath(at, at + dash), Offset.zero);
+    final count = metric.isClosed
+        ? math.max(1, (metric.length / (dash + gap)).round())
+        : (metric.length / (dash + gap)).ceil();
+    final fit = metric.isClosed ? metric.length / (count * (dash + gap)) : 1.0;
+    for (var i = 0; i < count; i++) {
+      final at = i * (dash + gap) * fit;
+      dashed.addPath(metric.extractPath(at, at + dash * fit), Offset.zero);
     }
   }
   return dashed;

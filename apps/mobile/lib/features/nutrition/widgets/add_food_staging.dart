@@ -243,7 +243,7 @@ class _MacroSummaryRow extends StatelessWidget {
                   value,
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     fontWeight: FontWeight.bold,
-                    color: color,
+                    color: AppPalette.of(context).accentText(color),
                   ),
                 ),
               ),

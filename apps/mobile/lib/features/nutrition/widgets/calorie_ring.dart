@@ -104,13 +104,24 @@ class _CalorieRingState extends State<CalorieRing>
   late final Animation<double> _easedSelection = _selection.drive(
     CurveTween(curve: Curves.easeOutCubic),
   );
-  MealType? _previousMeal;
+
+  /// Emphasis of each meal when the running transition started. Not the old
+  /// target: a tap during a transition has to carry on from what is on screen.
+  Map<MealType, double> _from = const {};
 
   @override
   void didUpdateWidget(covariant CalorieRing oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selectedMeal == widget.selectedMeal) return;
-    _previousMeal = oldWidget.selectedMeal;
+    _from = {
+      for (final meal in MealType.values)
+        meal: _emphasis(
+          meal,
+          _from,
+          oldWidget.selectedMeal,
+          _easedSelection.value,
+        ),
+    };
     if (MediaQuery.disableAnimationsOf(context)) {
       _selection.value = 1;
     } else {
@@ -156,7 +167,7 @@ class _CalorieRingState extends State<CalorieRing>
         painter: _CalorieRingPainter(
           slices: widget.slices,
           selectedMeal: widget.selectedMeal,
-          previousMeal: _previousMeal,
+          from: _from,
           selection: _easedSelection,
           mealColors: [
             for (final slice in widget.slices)
@@ -179,6 +190,18 @@ class _CalorieRingState extends State<CalorieRing>
   }
 }
 
+/// How much [meal] stands out, [progress] of the way to [selected]: 1 for the
+/// selected meal, -1 for the ones stepping back, 0 when none is selected.
+double _emphasis(
+  MealType meal,
+  Map<MealType, double> from,
+  MealType? selected,
+  double progress,
+) {
+  final target = selected == null ? 0.0 : (meal == selected ? 1.0 : -1.0);
+  return lerpDouble(from[meal] ?? 0, target, progress)!;
+}
+
 class _CalorieRingPainter extends CustomPainter {
   const _CalorieRingPainter({
     required this.slices,
@@ -189,15 +212,16 @@ class _CalorieRingPainter extends CustomPainter {
     required this.chamberColor,
     required this.panelColor,
     required this.glowSigma,
-    required this.previousMeal,
+    required this.from,
     required this.selection,
   }) : super(repaint: selection);
 
   final List<RingSlice> slices;
   final MealType? selectedMeal;
 
-  /// What was selected before, and how far the change to [selectedMeal] is.
-  final MealType? previousMeal;
+  /// Where each meal's emphasis started, and how far the change to
+  /// [selectedMeal] is.
+  final Map<MealType, double> from;
   final Animation<double> selection;
 
   /// Colour of each slice, by index.
@@ -236,16 +260,13 @@ class _CalorieRingPainter extends CustomPainter {
       );
   }
 
-  /// 1 for the selected meal, -1 for the ones stepping back, else 0.
-  static double _emphasis(MealType? meal, MealType? selected) =>
-      selected == null ? 0 : (meal == selected ? 1 : -1);
-
   void _paintMeal(Canvas canvas, RingSlice slice, Color color) {
-    final emphasis = lerpDouble(
-      _emphasis(slice.meal, previousMeal),
-      _emphasis(slice.meal, selectedMeal),
+    final emphasis = _emphasis(
+      slice.meal!,
+      from,
+      selectedMeal,
       selection.value,
-    )!;
+    );
     final raised = math.max(0.0, emphasis);
     final faded = math.max(0.0, -emphasis);
     final path = _section(
@@ -358,7 +379,7 @@ class _CalorieRingPainter extends CustomPainter {
       !listEquals(oldDelegate.slices, slices) ||
       !listEquals(oldDelegate.mealColors, mealColors) ||
       oldDelegate.selectedMeal != selectedMeal ||
-      oldDelegate.previousMeal != previousMeal ||
+      oldDelegate.from != from ||
       oldDelegate.chamberColor != chamberColor ||
       oldDelegate.panelColor != panelColor ||
       oldDelegate.glowSigma != glowSigma;

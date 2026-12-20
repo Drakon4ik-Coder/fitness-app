@@ -183,6 +183,10 @@ class LuminaHealthTheme {
             glowLow: 0,
             glowMedium: 0,
             glowHigh: 0,
+            // Nothing to blur without glow, and a lighter fill keeps the
+            // search hint readable on the light themes.
+            blurRadius: 0,
+            glassOverlayOpacity: 0.08,
             ringTrackColor: scheme.surfaceContainerHighest,
           );
     final double buttonElevation = palette.glows ? 8 : 0;

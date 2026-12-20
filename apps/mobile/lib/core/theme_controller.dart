@@ -1,5 +1,3 @@
-import 'dart:async' show unawaited;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -37,12 +35,14 @@ class ThemeController extends ValueNotifier<AppPalette> {
 
   final ThemeStore _store;
   bool _picked = false;
+  Future<void> _saves = Future.value();
 
-  /// Applies the stored choice. Never throws: an unreadable value must not
-  /// keep the app from starting, it just means the default theme.
+  /// Applies the stored choice. Never throws or hangs: main() waits for it
+  /// before the first frame, and an unreadable value must not keep the app
+  /// from starting, it just means the default theme.
   Future<void> load() async {
     try {
-      final id = await _store.read();
+      final id = await _store.read().timeout(const Duration(seconds: 2));
       // A pick made while the read was in flight is newer than the stored id.
       if (!_picked) value = AppPalettes.byId(id);
     } catch (error, stackTrace) {
@@ -55,7 +55,8 @@ class ThemeController extends ValueNotifier<AppPalette> {
   void select(AppPalette palette) {
     _picked = true;
     value = palette;
-    unawaited(_save(palette.id));
+    // One save at a time, so that the last pick is also the last one written.
+    _saves = _saves.then((_) => _save(palette.id));
   }
 
   Future<void> _save(String id) async {

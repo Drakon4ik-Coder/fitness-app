@@ -21,6 +21,18 @@ class _SlowStore extends ThemeStore {
   Future<void> write(String id) async {}
 }
 
+/// Each write finishes only when the test says so.
+class _ManualStore extends ThemeStore {
+  final writes = <(String, Completer<void>)>[];
+
+  @override
+  Future<void> write(String id) {
+    final done = Completer<void>();
+    writes.add((id, done));
+    return done.future;
+  }
+}
+
 class _BrokenStore extends ThemeStore {
   @override
   Future<String?> read() async => throw StateError('keystore unavailable');
@@ -62,6 +74,30 @@ void main() {
     store.stored.complete('neon');
     await loading;
     expect(controller.value, AppPalettes.figsOnTile);
+  });
+
+  testWidgets('storage that never answers does not block the start', (
+    tester,
+  ) async {
+    final controller = ThemeController(store: _SlowStore());
+    var loaded = false;
+    unawaited(controller.load().then((_) => loaded = true));
+    await tester.pump(const Duration(seconds: 2));
+    expect(loaded, isTrue);
+    expect(controller.value, AppPalettes.sardineTin);
+  });
+
+  test('quick picks are saved in order', () async {
+    final store = _ManualStore();
+    final controller = ThemeController(store: store);
+    controller
+      ..select(AppPalettes.neon)
+      ..select(AppPalettes.figsOnTile);
+    await pumpEventQueue();
+    expect(store.writes.map((w) => w.$1), ['neon']);
+    store.writes.first.$2.complete();
+    await pumpEventQueue();
+    expect(store.writes.map((w) => w.$1), ['neon', 'figs_on_tile']);
   });
 
   test('broken storage keeps the default and still lets you switch', () async {

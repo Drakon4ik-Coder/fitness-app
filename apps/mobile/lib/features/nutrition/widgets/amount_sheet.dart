@@ -1009,7 +1009,7 @@ class MacroPill extends StatelessWidget {
         Text(
           label,
           style: theme.textTheme.labelSmall?.copyWith(
-            color: color,
+            color: AppPalette.of(context).accentText(color),
             fontWeight: FontWeight.bold,
           ),
         ),

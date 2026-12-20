@@ -5,7 +5,7 @@ import 'package:fitness_app/features/nutrition/data/nutrition_api_service.dart';
 import 'package:fitness_app/features/nutrition/data/preferences_api_service.dart';
 import 'package:fitness_app/ui_system/lumina_health_theme.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'in_memory_nutrition_store.dart';
@@ -154,5 +154,23 @@ void main() {
         )
         .first;
     expect(tester.getSize(item).height, greaterThan(52));
+  });
+
+  testWidgets('nav labels are not cut off on a small phone at 2x text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpWidget(
+      MaterialApp(theme: LuminaHealthTheme.dark(), home: _shell()),
+    );
+    await tester.pumpAndSettle();
+    for (final label in ['Nutrition', 'Settings']) {
+      final text = tester.renderObject<RenderParagraph>(_navLabelText(label));
+      expect(text.didExceedMaxLines, isFalse, reason: label);
+    }
   });
 }

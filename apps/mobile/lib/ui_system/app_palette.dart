@@ -38,7 +38,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final ColorScheme scheme;
 
   /// "Over goal" states: cautionary, not errors. Must stay distinguishable
-  /// from the scheme's primary, since the calorie ring switches between them.
+  /// from the scheme's primary, which is used next to it on the same page.
   final Color warning;
 
   /// The faint edge on cards, sheets and the nav bar.
@@ -77,13 +77,14 @@ class AppPalette extends ThemeExtension<AppPalette> {
     on: [scheme.surface, scheme.surfaceContainerLow],
   );
 
-  /// [accent] made readable as text on panels, changed no more than needed.
+  /// [accent] made readable as text on panels and cards, changed no more than
+  /// needed.
   Color accentText(Color accent) => _mixUntil(
     accent,
     scheme.onSurface,
     from: 0,
     ratio: 4.5,
-    on: [scheme.surfaceContainerLow],
+    on: [scheme.surfaceContainerLow, scheme.surfaceContainerHigh],
   );
 
   /// Text colour for something filled with [fill]. The theme's own colours
@@ -401,7 +402,7 @@ abstract final class AppPalettes {
             secondaryContainer: tint(primary),
             onSecondaryContainer: text,
             tertiary: focusAccents[2],
-            onTertiary: onAccent,
+            onTertiary: light ? Colors.white : background,
             tertiaryContainer: tint(focusAccents[2]),
             onTertiaryContainer: text,
             error: error,
