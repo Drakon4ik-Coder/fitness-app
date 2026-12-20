@@ -176,7 +176,7 @@ void main() {
       expect(iron.amount, isNull);
     });
 
-    test('flags any amount past the daily target as over-target', () {
+    test('clamps progress to 1 when the amount is past the daily target', () {
       final totals = aggregateNutrients([
         _entry(quantityG: 100, nutriments: {'salt_100g': 8, 'salt_unit': 'g'}),
       ]);
