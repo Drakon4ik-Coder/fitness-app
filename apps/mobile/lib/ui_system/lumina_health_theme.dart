@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'app_palette.dart';
 import 'tokens.dart';
 
+/// Raw values of the neon theme only. Feature code must not read these, since
+/// they don't follow the selected theme: use the ColorScheme or AppPalette.of.
 class LuminaHealthColors {
   static const Color background = Color(0xFF0E0E0E);
   static const Color error = Color(0xFFFF7351);
@@ -41,8 +45,7 @@ class LuminaHealthColors {
   static final Color hairline = Colors.white.withValues(alpha: 0.05);
 
   /// Stronger sibling of [hairline]: the edge that lifts an inset element
-  /// (image thumbnails, wells) off its parent card. A future light theme
-  /// remaps both tokens instead of hunting per-screen literals (KAN-41).
+  /// (image thumbnails, wells) off its parent card (KAN-41).
   static final Color innerHighlight = Colors.white.withValues(alpha: 0.1);
 
   static const Color surface = Color(0xFF0E0E0E);
@@ -57,6 +60,40 @@ class LuminaHealthColors {
   static const Color onSurfaceVariant = Color(0xFFADAAAA);
   static const Color outline = Color(0xFF767575);
   static const Color outlineVariant = Color(0xFF484847);
+
+  static final ColorScheme scheme =
+      ColorScheme.fromSeed(
+        seedColor: primary,
+        brightness: Brightness.dark,
+      ).copyWith(
+        primary: primary,
+        onPrimary: onPrimary,
+        primaryContainer: primaryContainer,
+        onPrimaryContainer: onPrimaryContainer,
+        secondary: secondary,
+        onSecondary: onSecondary,
+        secondaryContainer: secondaryContainer,
+        onSecondaryContainer: onSecondaryContainer,
+        tertiary: tertiary,
+        onTertiary: Color(0xFF471A00),
+        tertiaryContainer: tertiaryContainer,
+        onTertiaryContainer: Color(0xFF321000),
+        error: error,
+        onError: onError,
+        errorContainer: errorContainer,
+        onErrorContainer: onErrorContainer,
+        surface: surface,
+        onSurface: onSurface,
+        onSurfaceVariant: onSurfaceVariant,
+        outline: outline,
+        outlineVariant: outlineVariant,
+        surfaceTint: primary,
+        surfaceContainerLowest: surfaceContainerLowest,
+        surfaceContainerLow: surfaceContainerLow,
+        surfaceContainer: surfaceContainer,
+        surfaceContainerHigh: surfaceContainerHigh,
+        surfaceContainerHighest: surfaceContainerHighest,
+      );
 }
 
 @immutable
@@ -134,40 +171,25 @@ class LuminaHealthEffects extends ThemeExtension<LuminaHealthEffects> {
 }
 
 class LuminaHealthTheme {
-  static ThemeData dark() {
-    final base = ColorScheme.fromSeed(
-      seedColor: LuminaHealthColors.primary,
-      brightness: Brightness.dark,
-    );
-    final scheme = base.copyWith(
-      primary: LuminaHealthColors.primary,
-      onPrimary: LuminaHealthColors.onPrimary,
-      primaryContainer: LuminaHealthColors.primaryContainer,
-      onPrimaryContainer: LuminaHealthColors.onPrimaryContainer,
-      secondary: LuminaHealthColors.secondary,
-      onSecondary: LuminaHealthColors.onSecondary,
-      secondaryContainer: LuminaHealthColors.secondaryContainer,
-      onSecondaryContainer: LuminaHealthColors.onSecondaryContainer,
-      tertiary: LuminaHealthColors.tertiary,
-      onTertiary: Color(0xFF471A00),
-      tertiaryContainer: LuminaHealthColors.tertiaryContainer,
-      onTertiaryContainer: Color(0xFF321000),
-      error: LuminaHealthColors.error,
-      onError: LuminaHealthColors.onError,
-      errorContainer: LuminaHealthColors.errorContainer,
-      onErrorContainer: LuminaHealthColors.onErrorContainer,
-      surface: LuminaHealthColors.surface,
-      onSurface: LuminaHealthColors.onSurface,
-      onSurfaceVariant: LuminaHealthColors.onSurfaceVariant,
-      outline: LuminaHealthColors.outline,
-      outlineVariant: LuminaHealthColors.outlineVariant,
-      surfaceTint: LuminaHealthColors.primary,
-      surfaceContainerLowest: LuminaHealthColors.surfaceContainerLowest,
-      surfaceContainerLow: LuminaHealthColors.surfaceContainerLow,
-      surfaceContainer: LuminaHealthColors.surfaceContainer,
-      surfaceContainerHigh: LuminaHealthColors.surfaceContainerHigh,
-      surfaceContainerHighest: LuminaHealthColors.surfaceContainerHighest,
-    );
+  /// The neon theme. Tests and the reference screenshots render in it; the
+  /// app itself builds whichever palette ThemeController holds.
+  static ThemeData dark() => fromPalette(AppPalettes.neon);
+
+  static ThemeData fromPalette(AppPalette palette) {
+    final scheme = palette.scheme;
+    final effects = palette.glows
+        ? LuminaHealthEffects.fallback
+        : LuminaHealthEffects.fallback.copyWith(
+            glowLow: 0,
+            glowMedium: 0,
+            glowHigh: 0,
+            // Nothing to blur without glow, and a lighter fill keeps the
+            // search hint readable on the light themes.
+            blurRadius: 0,
+            glassOverlayOpacity: 0.08,
+            ringTrackColor: scheme.surfaceContainerHighest,
+          );
+    final double buttonElevation = palette.glows ? 8 : 0;
 
     final textTheme = _buildTextTheme(scheme);
 
@@ -179,7 +201,7 @@ class LuminaHealthTheme {
 
     return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.dark,
+      brightness: scheme.brightness,
       colorScheme: scheme,
       scaffoldBackgroundColor: scheme.surface,
       textTheme: textTheme,
@@ -189,6 +211,7 @@ class LuminaHealthTheme {
         foregroundColor: scheme.onSurface,
         surfaceTintColor: Colors.transparent,
         titleTextStyle: textTheme.titleLarge,
+        systemOverlayStyle: systemOverlayFor(scheme),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
@@ -212,7 +235,7 @@ class LuminaHealthTheme {
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           minimumSize: const Size.fromHeight(48),
-          elevation: 8,
+          elevation: buttonElevation,
           shadowColor: scheme.primary.withValues(alpha: 0.5),
           textStyle: textTheme.titleSmall?.copyWith(
             fontWeight: FontWeight.w700,
@@ -226,7 +249,7 @@ class LuminaHealthTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           minimumSize: const Size.fromHeight(48),
-          elevation: 8,
+          elevation: buttonElevation,
           shadowColor: scheme.primary.withValues(alpha: 0.5),
           textStyle: textTheme.titleSmall?.copyWith(
             fontWeight: FontWeight.w700,
@@ -259,7 +282,23 @@ class LuminaHealthTheme {
           side: BorderSide.none, // "Lines are a failure of hierarchy"
         ),
       ),
-      extensions: const [LuminaHealthEffects.fallback],
+      extensions: [effects, palette],
+    );
+  }
+
+  /// System bar icons that stay readable on [scheme]. Set explicitly because
+  /// AppBar guesses from its own background, and ours is transparent, which it
+  /// reads as black: white icons on a light theme.
+  static SystemUiOverlayStyle systemOverlayFor(ColorScheme scheme) {
+    final icons = scheme.brightness == Brightness.light
+        ? Brightness.dark
+        : Brightness.light;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: icons,
+      statusBarBrightness: scheme.brightness,
+      systemNavigationBarColor: scheme.surfaceContainer,
+      systemNavigationBarIconBrightness: icons,
     );
   }
 
@@ -273,7 +312,7 @@ class LuminaHealthTheme {
   /// letter-spaced labels. Display and headline roles use tabular figures so
   /// live-updating numbers (kcal, macros) don't shift horizontally.
   static TextTheme _buildTextTheme(ColorScheme scheme) {
-    final base = ThemeData(brightness: Brightness.dark).textTheme.apply(
+    final base = ThemeData(brightness: scheme.brightness).textTheme.apply(
       bodyColor: scheme.onSurface,
       displayColor: scheme.onSurface,
     );

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../ui_system/lumina_health_theme.dart';
+import '../../../ui_system/app_palette.dart';
 import '../../../ui_system/tokens.dart';
 import '../data/nutrient_catalog.dart';
 
@@ -118,7 +118,7 @@ class NutrientGroupSection extends StatelessWidget {
           decoration: BoxDecoration(
             color: scheme.surfaceContainerLow.withValues(alpha: 0.5),
             borderRadius: BorderRadius.circular(AppRadius.lg),
-            border: Border.all(color: LuminaHealthColors.hairline),
+            border: Border.all(color: AppPalette.of(context).hairline),
           ),
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.md,
@@ -128,7 +128,7 @@ class NutrientGroupSection extends StatelessWidget {
             children: [
               for (var i = 0; i < totals.length; i++) ...[
                 if (i > 0)
-                  Divider(height: 1, color: LuminaHealthColors.hairline),
+                  Divider(height: 1, color: AppPalette.of(context).hairline),
                 NutrientRow(
                   total: totals[i],
                   onTap: onNutrientTap == null || !totals[i].hasData
@@ -171,18 +171,19 @@ class NutrientRow extends StatelessWidget {
     final incomplete = total.isIncomplete;
     // An incomplete total is a floor, so its over-limit / % are unreliable —
     // the incomplete treatment takes precedence.
-    final treatment = overGoalTreatment(spec, warnNutrients);
-    final overTarget = !incomplete && total.isOverTarget;
-    final over = overTarget && treatment == OverGoalTreatment.warn;
-    final celebrate = overTarget && treatment == OverGoalTreatment.celebrate;
+    final treatment = incomplete
+        ? null
+        : shownOverGoal(spec, total.amount, warnNutrients);
+    final over = treatment == OverGoalTreatment.warn;
+    final celebrate = treatment == OverGoalTreatment.celebrate;
 
     final Color barColor = incomplete
         ? scheme.primary.withValues(alpha: 0.35)
         : over
-        ? LuminaHealthColors.warning
+        ? AppPalette.of(context).warning
         : scheme.primary;
     final valueColor = over
-        ? LuminaHealthColors.warning
+        ? AppPalette.of(context).warning
         : (hasData ? scheme.onSurface : scheme.onSurfaceVariant);
 
     // Incomplete totals lead with "~" (at least this much) and a "partial"
@@ -304,6 +305,25 @@ class NutrientRow extends StatelessWidget {
             ),
     );
   }
+}
+
+/// How to show that [amount] is past the goal, or null when it isn't.
+///
+/// Amounts are shown rounded, so 70.4 of 70 reads "70 / 70 g". Flagging that as
+/// over goal would contradict the numbers next to it; a reached target still
+/// celebrates.
+OverGoalTreatment? shownOverGoal(
+  NutrientSpec spec,
+  double? amount,
+  Set<String> warnNutrients,
+) {
+  final goal = spec.dailyTarget;
+  if (amount == null || amount <= goal) return null;
+  final treatment = overGoalTreatment(spec, warnNutrients);
+  final looksEqual = formatNutrientValue(amount) == formatNutrientValue(goal);
+  return looksEqual && treatment != OverGoalTreatment.celebrate
+      ? null
+      : treatment;
 }
 
 /// Compact number: up to one decimal below 10 (e.g. `2.4`), whole numbers above

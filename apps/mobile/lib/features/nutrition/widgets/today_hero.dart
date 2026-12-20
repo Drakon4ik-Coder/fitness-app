@@ -1,235 +1,250 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
-import '../../../ui_components/ui_components.dart';
-import '../../../ui_system/lumina_health_theme.dart';
+
+import '../../../ui_system/app_palette.dart';
 import '../../../ui_system/tokens.dart';
+import '../data/food_models.dart';
+import 'calorie_ring.dart';
+import 'today_meals.dart' show MealSummary;
 
-// Today page: calorie ring hero (KAN-124: extracted from
-// nutrition_today_page.dart).
+// Today page: calorie ring and the figures in its centre (KAN-124: extracted
+// from nutrition_today_page.dart).
 
-/// The hero biometric block: calorie ring (remaining/over + add button) over
-/// the kcal stats row. BURNED appears only when [burnedKcal] is non-null,
-/// i.e. an activity source is configured (KAN-37); otherwise EATEN sits
-/// centered on its own.
+/// The calorie ring with the day's headline inside it: what is left (or over),
+/// the goal, and the add-food button. Selecting a meal swaps the headline for
+/// that meal's calories.
 class TodayHeroSection extends StatelessWidget {
   const TodayHeroSection({
     super.key,
-    required this.ringProgress,
-    required this.ringColor,
-    required this.kcalOver,
-    required this.kcalCenterValue,
+    required this.slices,
     required this.eatenKcal,
-    required this.burnedKcal,
+    required this.goalKcal,
+    required this.selectedMeal,
+    required this.onMealTap,
     required this.onAddFood,
   });
 
-  final double ringProgress;
-  final Color ringColor;
-  final bool kcalOver;
-  final int kcalCenterValue;
+  final List<RingSlice> slices;
   final int eatenKcal;
+  final int goalKcal;
 
-  /// Null hides the BURNED stat (no activity source configured).
-  final int? burnedKcal;
+  /// The highlighted meal, or null when none is.
+  final MealSummary? selectedMeal;
+  final ValueChanged<MealType> onMealTap;
   final VoidCallback onAddFood;
-
-  static const double _ringSize = 288;
-  static const double _ringThickness = 12;
-
-  /// Width cap for the center figure: the side of the square inscribed in the
-  /// ring's inner circle. Capping only at the ring's 288dp box let a 2x-scaled
-  /// figure stop shrinking while still wider than the inner circle, so it
-  /// painted over the arc; at this width it stays clear of the stroke anywhere
-  /// in the ring's middle band where the column puts it. A 1.0x figure is well
-  /// under the cap, so it never shrinks there.
-  static const double _centerValueMaxWidth =
-      (_ringSize - 2 * _ringThickness) / math.sqrt2;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Column(
-      children: [
-        SizedBox(
-          height: _ringSize,
-          width: _ringSize,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              // Decorative: the merged center stat below carries the same
-              // information for screen readers (KAN-54).
-              ExcludeSemantics(
-                child: GlowingProgressRing(
-                  progress: ringProgress,
-                  size: _ringSize,
-                  thickness: _ringThickness,
-                  trackColor: scheme.surfaceContainerHighest.withValues(
-                    alpha: 0.5,
-                  ),
-                  progressColor: ringColor,
-                  glowColor: ringColor,
-                  glowLevel: PulseGlowLevel.high,
-                ),
-              ),
-              Column(
+    return Center(
+      child: SizedBox.square(
+        dimension: CalorieRing.size,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            CalorieRing(
+              slices: slices,
+              selectedMeal: selectedMeal?.mealType,
+              onMealTap: onMealTap,
+            ),
+            // The ring can't grow with the text, so the text in it stops
+            // growing where it would touch the ring (KAN-40).
+            MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.2,
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // One announcement ("1479 kilocalories left"), not the
-                  // disjoint "1479" / "LEFT" fragments the visuals use.
-                  // Flexible + FittedBox: at large text scales the figure
-                  // shrinks to stay inside the fixed-size ring instead of
-                  // overflowing it; the 48dp CTA below never shrinks (KAN-40).
-                  Flexible(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxWidth: _centerValueMaxWidth,
-                      ),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Semantics(
-                          label:
-                              '$kcalCenterValue kilocalories '
-                              '${kcalOver ? 'over goal' : 'left'}',
-                          value:
-                              '${(ringProgress.clamp(0.0, 1.0) * 100).round()} '
-                              'percent of calorie goal used',
-                          excludeSemantics: true,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                kcalOver
-                                    ? '+$kcalCenterValue'
-                                    : '$kcalCenterValue',
-                                style: theme.textTheme.displayLarge?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                  height: 1,
-                                  color: kcalOver
-                                      ? LuminaHealthColors.warning
-                                      : null,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                kcalOver ? 'OVER' : 'LEFT',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: 2.0,
-                                  color: kcalOver
-                                      ? LuminaHealthColors.warning
-                                      : scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+                  _CentreFigures(
+                    eatenKcal: eatenKcal,
+                    goalKcal: goalKcal,
+                    selectedMeal: selectedMeal,
                   ),
-                  const SizedBox(height: 16),
-                  // The app's primary CTA: filled, 48dp target, labelled.
-                  IconButton(
+                  const SizedBox(height: AppSpacing.sm),
+                  _AddFoodButton(
+                    mealName: selectedMeal?.name,
                     onPressed: onAddFood,
-                    tooltip: 'Add food',
-                    icon: const Icon(Icons.add),
-                    iconSize: 28,
-                    style: IconButton.styleFrom(
-                      backgroundColor: scheme.primary,
-                      foregroundColor: scheme.onPrimary,
-                      minimumSize: const Size(48, 48),
-                    ),
                   ),
                 ],
               ),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppSpacing.xl),
-        Row(
-          children: [
-            Expanded(
-              child: _KcalStat(
-                label: 'EATEN',
-                kcal: eatenKcal,
-                color: scheme.primary,
-                alignment: burnedKcal == null
-                    ? CrossAxisAlignment.center
-                    : CrossAxisAlignment.start,
-              ),
             ),
-            if (burnedKcal != null)
-              Expanded(
-                child: _KcalStat(
-                  label: 'BURNED',
-                  kcal: burnedKcal!,
-                  color: LuminaHealthColors.tertiary,
-                  alignment: CrossAxisAlignment.end,
-                ),
-              ),
           ],
         ),
-      ],
+      ),
     );
   }
 }
 
-/// One labelled kcal figure in the stats row under the ring.
-class _KcalStat extends StatelessWidget {
-  const _KcalStat({
-    required this.label,
-    required this.kcal,
-    required this.color,
-    required this.alignment,
+class _CentreFigures extends StatelessWidget {
+  const _CentreFigures({
+    required this.eatenKcal,
+    required this.goalKcal,
+    required this.selectedMeal,
   });
 
-  final String label;
-  final int kcal;
-  final Color color;
-  final CrossAxisAlignment alignment;
+  final int eatenKcal;
+  final int goalKcal;
+  final MealSummary? selectedMeal;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Column(
-      crossAxisAlignment: alignment,
-      children: [
-        Text(
-          label,
-          style: theme.textTheme.labelSmall?.copyWith(
-            fontWeight: FontWeight.bold,
-            letterSpacing: 2.0,
-            color: scheme.onSurfaceVariant,
+    final meal = selectedMeal;
+    final remaining = goalKcal - eatenKcal;
+    final over = remaining < 0;
+    final warning = meal == null && over
+        ? AppPalette.of(context).warning
+        : null;
+    final percent = goalKcal > 0
+        ? (eatenKcal / goalKcal * 100).round().clamp(0, 100)
+        : 0;
+
+    // One announcement ("1479 kilocalories left"), not the fragments the
+    // visuals use (KAN-54).
+    return Semantics(
+      label: meal != null
+          ? '${meal.name}, ${meal.totalKcal} kilocalories'
+          : '${remaining.abs()} kilocalories ${over ? 'over goal' : 'left'}',
+      // The day's share would be read as the selected meal's.
+      value: meal == null
+          ? '$percent percent of $goalKcal kilocalorie goal used'
+          : null,
+      liveRegion: meal != null,
+      excludeSemantics: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _CentreLine(
+            height: 44,
+            maxWidth: 150,
+            child: Text(
+              meal != null
+                  ? '${meal.totalKcal}'
+                  : '${over ? '+' : ''}${remaining.abs()}',
+              style: theme.textTheme.displaySmall?.copyWith(
+                fontSize: 44,
+                height: 1,
+                letterSpacing: -1.3,
+                color: warning ?? scheme.onSurface,
+              ),
+            ),
+          ),
+          const SizedBox(height: 2),
+          _CentreLine(
+            height: 20,
+            maxWidth: 170,
+            child: Text(
+              meal != null
+                  ? 'kcal · ${meal.name}'
+                  : over
+                  ? 'kcal over goal'
+                  : 'kcal left',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontSize: 13,
+                height: 20 / 13,
+                letterSpacing: 0,
+                color:
+                    warning ??
+                    (meal == null
+                        ? scheme.onSurfaceVariant
+                        : AppPalette.of(context).accentText(meal.color)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 2),
+          _CentreLine(height: 18, maxWidth: 180, child: _GoalText(goalKcal)),
+        ],
+      ),
+    );
+  }
+}
+
+class _GoalText extends StatelessWidget {
+  const _GoalText(this.goalKcal);
+
+  final int goalKcal;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Text.rich(
+      TextSpan(
+        text: 'Goal ',
+        children: [
+          TextSpan(
+            text: '$goalKcal',
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontSize: 12,
+              letterSpacing: 0,
+              color: scheme.onSurface,
+            ),
+          ),
+          const TextSpan(text: ' kcal'),
+        ],
+      ),
+      style: theme.textTheme.bodySmall?.copyWith(
+        height: 1.5,
+        letterSpacing: 0,
+        color: scheme.onSurfaceVariant,
+      ),
+    );
+  }
+}
+
+/// A single line [height] tall that shrinks to [maxWidth]. The fixed height is
+/// what keeps the button underneath still when a meal is selected.
+class _CentreLine extends StatelessWidget {
+  const _CentreLine({
+    required this.height,
+    required this.maxWidth,
+    required this.child,
+  });
+
+  final double height;
+  final double maxWidth;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(maxWidth: maxWidth),
+    child: SizedBox(
+      height: MediaQuery.textScalerOf(context).scale(height),
+      child: FittedBox(fit: BoxFit.scaleDown, child: child),
+    ),
+  );
+}
+
+/// The app's primary action.
+class _AddFoodButton extends StatelessWidget {
+  const _AddFoodButton({required this.mealName, required this.onPressed});
+
+  /// Meal the food goes to, when one is selected. Only screen readers need it
+  /// spelled out: the line above the button already shows the meal.
+  final String? mealName;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 136),
+      child: FilledButton.icon(
+        key: const Key('addFood'),
+        onPressed: onPressed,
+        icon: const Icon(Icons.add, size: 18),
+        label: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            'Add food',
+            semanticsLabel: mealName == null ? null : 'Add food to $mealName',
           ),
         ),
-        Row(
-          mainAxisAlignment: switch (alignment) {
-            CrossAxisAlignment.end => MainAxisAlignment.end,
-            CrossAxisAlignment.center => MainAxisAlignment.center,
-            _ => MainAxisAlignment.start,
-          },
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
-          children: [
-            Text(
-              '$kcal',
-              style: theme.textTheme.headlineLarge?.copyWith(
-                fontWeight: FontWeight.bold,
-                color: color,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Text(
-              'kcal',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ],
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(118, 48),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+          ),
         ),
-      ],
+      ),
     );
   }
 }

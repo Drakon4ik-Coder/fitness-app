@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/auth_service.dart';
 import '../ui_components/ui_components.dart';
+import '../ui_system/app_palette.dart';
 import '../ui_system/tokens.dart';
 
 /// Lets a signed-out user request a password-reset link.
@@ -157,7 +158,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
             center: const Alignment(0, -0.2),
             radius: 1.0,
             colors: [
-              colorScheme.primary.withValues(alpha: 0.15),
+              AppPalette.of(context).ambientGlow(0.15),
               Colors.transparent,
             ],
           ),
@@ -274,8 +275,6 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
               minimumSize: const Size.fromHeight(52),
               backgroundColor: colorScheme.primary,
               foregroundColor: colorScheme.onPrimary,
-              elevation: 8,
-              shadowColor: colorScheme.primary.withValues(alpha: 0.5),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(AppRadius.md),
               ),
@@ -312,7 +311,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Glowing envelope echoing the BrandMark badge treatment.
+        // Takes the BrandMark's place and size once the email is sent.
         Center(
           child: Container(
             width: 84,
@@ -323,7 +322,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
               border: Border.all(color: colorScheme.primary, width: 2),
               boxShadow: [
                 BoxShadow(
-                  color: colorScheme.primary.withValues(alpha: 0.5),
+                  color: AppPalette.of(context).ambientGlow(0.5),
                   blurRadius: 24,
                 ),
               ],
@@ -375,8 +374,6 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
             minimumSize: const Size.fromHeight(52),
             backgroundColor: colorScheme.primary,
             foregroundColor: colorScheme.onPrimary,
-            elevation: 8,
-            shadowColor: colorScheme.primary.withValues(alpha: 0.5),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(AppRadius.md),
             ),

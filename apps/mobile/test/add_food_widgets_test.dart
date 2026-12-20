@@ -1,6 +1,10 @@
+import 'package:fitness_app/features/nutrition/data/food_models.dart';
+import 'package:fitness_app/features/nutrition/food_search_results.dart';
 import 'package:fitness_app/features/nutrition/widgets/add_food_log_bar.dart';
 import 'package:fitness_app/features/nutrition/widgets/add_food_search_header.dart';
 import 'package:fitness_app/features/nutrition/widgets/food_result_widgets.dart';
+import 'package:fitness_app/ui_system/app_palette.dart';
+import 'package:fitness_app/ui_system/lumina_health_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -162,4 +166,41 @@ void main() {
       expect(toggled, 1);
     });
   });
+
+  // The spinner sits on a darkened photo, so a theme colour can vanish there:
+  // onPrimary is near black in most dark themes.
+  for (final palette in AppPalettes.all) {
+    testWidgets('the loading spinner is light in ${palette.name}', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: LuminaHealthTheme.fromPalette(palette),
+          home: Center(
+            child: SizedBox.square(
+              dimension: 200,
+              child: FoodResultCard(
+                item: FoodResult(
+                  item: FoodItem(
+                    source: 'openfoodfacts',
+                    externalId: '1',
+                    name: 'Oats',
+                    brands: '',
+                    rawSourceJson: '{}',
+                  ),
+                  origin: FoodResultOrigin.off,
+                ),
+                onTap: () {},
+                isEnriching: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      final spinner = tester.widget<CircularProgressIndicator>(
+        find.byType(CircularProgressIndicator),
+      );
+      expect(spinner.color!.computeLuminance(), greaterThan(0.8));
+    });
+  }
 }

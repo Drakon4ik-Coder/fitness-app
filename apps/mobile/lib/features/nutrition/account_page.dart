@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/auth_interceptor.dart';
 import '../../core/auth_service.dart';
+import '../../core/theme_controller.dart';
 import '../../ui_components/ui_components.dart';
-import '../../ui_system/lumina_health_theme.dart';
 import '../../ui_system/tokens.dart';
 import 'data/nutrient_catalog.dart';
 import 'data/preferences_api_service.dart';
@@ -13,6 +13,7 @@ import 'settings/focus_nutrients_settings_page.dart';
 import 'settings/goals_settings_page.dart';
 import 'settings/profile_settings_page.dart';
 import 'settings/settings_rows.dart';
+import 'settings/theme_settings_page.dart';
 import 'settings/units_settings_page.dart';
 import 'settings/warnings_settings_page.dart';
 
@@ -35,6 +36,7 @@ class AccountPage extends StatefulWidget {
     this.authService,
     this.initialPreferences,
     this.onSaved,
+    this.themeController,
   });
 
   final String accessToken;
@@ -55,6 +57,9 @@ class AccountPage extends StatefulWidget {
   /// the shell (where this is a tab, not a pushed route) so the today tab can
   /// refresh its goals. When null, a save pops the route with the result.
   final ValueChanged<UserPreferences>? onSaved;
+
+  /// The app-wide theme. Null (a caller that can't switch it) hides the row.
+  final ThemeController? themeController;
 
   @override
   State<AccountPage> createState() => _AccountPageState();
@@ -169,6 +174,14 @@ class _AccountPageState extends State<AccountPage> {
     ).push(MaterialPageRoute(builder: (_) => const AboutSettingsPage()));
   }
 
+  void _openTheme(ThemeController controller) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ThemeSettingsPage(controller: controller),
+      ),
+    );
+  }
+
   Future<void> _openWarnings() async {
     final updated = await Navigator.of(context).push<UserPreferences>(
       MaterialPageRoute(
@@ -229,7 +242,7 @@ class _AccountPageState extends State<AccountPage> {
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             style: TextButton.styleFrom(
-              foregroundColor: LuminaHealthColors.error,
+              foregroundColor: Theme.of(context).colorScheme.error,
             ),
             child: const Text('Log out'),
           ),
@@ -299,6 +312,16 @@ class _AccountPageState extends State<AccountPage> {
                   subtitle: _warningsSummary,
                   onTap: _openWarnings,
                 ),
+                if (widget.themeController case final controller?)
+                  ValueListenableBuilder(
+                    valueListenable: controller,
+                    builder: (_, palette, _) => SettingsTile(
+                      icon: Icons.palette_outlined,
+                      title: 'Theme',
+                      subtitle: palette.name,
+                      onTap: () => _openTheme(controller),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -326,7 +349,7 @@ class _AccountPageState extends State<AccountPage> {
             icon: const Icon(Icons.logout),
             label: const Text('Log out'),
             style: TextButton.styleFrom(
-              foregroundColor: LuminaHealthColors.error,
+              foregroundColor: Theme.of(context).colorScheme.error,
               minimumSize: const Size(0, 48),
               alignment: Alignment.centerLeft,
             ),

@@ -44,7 +44,7 @@ fitness-app/
 | Database | **Postgres** via `DATABASE_URL` env var (sqlite in tests) |
 | API docs | Auto-generated via `drf-spectacular`; served at `/api/docs/` (Swagger UI) |
 | Flutter state mgmt | **Plain `StatefulWidget` + `setState`** — no framework, by decision (see `/CLAUDE.md`) |
-| Flutter theming | **Dark-only**: `LuminaHealthTheme.dark()` fills the light slot in `main.dart`; there is no theme toggling. |
+| Flutter theming | Seven user-selectable themes (`AppPalettes.all`, default **Sardine Tin**; two are light). `ThemeController` holds the choice, saved per device, and `FitnessApp` rebuilds `MaterialApp` from it; the OS light/dark setting is ignored. |
 | Flutter HTTP client | **Dio** (`^5.9.0`) |
 | Flutter routing | **Imperative `Navigator`**. Top-level auth routing is the `AuthGate` switch in `main.dart`. |
 | Flutter JSON models | **Hand-written** — no `json_serializable` or `freezed` |
@@ -128,6 +128,7 @@ lib/
 │   ├── auth_service.dart        # login / register / google / reset / timezone, JWT exchange
 │   ├── auth_interceptor.dart    # Dio interceptor: attaches token, deduplicated 401 refresh
 │   ├── auth_storage.dart        # flutter_secure_storage wrapper (access + refresh keys)
+│   ├── theme_controller.dart    # selected theme + on-device storage of the choice
 │   ├── google_auth_service.dart # google_sign_in wrapper
 │   ├── environment.dart         # apiBaseUrl etc. from --dart-define
 │   ├── version_check_service.dart # /health/ min_supported_build probe (KAN-100)
@@ -151,7 +152,8 @@ lib/
 │       ├── settings/                    # Profile / Units / Goals / Focus-nutrients / Warnings / About sub-pages
 │       ├── widgets/                     # amount_sheet, meal_detail_sheet, nutrient views,
 │       │                                # add_food_* (search header, staging, log bar), food_result_widgets,
-│       │                                # today_* (date bar, hero, meal cards), focus_nutrients_card
+│       │                                # today_* (date bar, hero, meals), calorie_ring (a section per
+│       │                                # meal), meal_badge, focus_nutrient_rows
 │       └── data/
 │           ├── nutrition_repository.dart    # Offline-first read/write + outbox + delta sync
 │           ├── nutrition_local_store.dart   # sqflite: entries, outbox, day payloads, cursor (v2)
@@ -171,7 +173,7 @@ lib/
 │           ├── fatsecret_mapper.dart        # FatSecret response → FoodItem
 │           └── api_exceptions.dart
 ├── ui_components/               # Shared widgets (AppScaffold, fields, banners, pulse/*)
-└── ui_system/                   # lumina_health_theme.dart + tokens.dart (spacing/radius)
+└── ui_system/                   # app_palette.dart (the themes), lumina_health_theme.dart (palette -> ThemeData), tokens.dart (spacing/radius)
 ```
 
 Only `features/nutrition/` has a `data/` layer; other features are single-file pages.

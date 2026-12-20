@@ -6,7 +6,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../core/access_token_claims.dart';
 import '../core/auth_interceptor.dart';
 import '../core/auth_service.dart';
-import '../ui_system/lumina_health_theme.dart';
+import '../core/theme_controller.dart';
+import '../ui_system/app_palette.dart';
 import '../ui_system/tokens.dart';
 import 'nutrition/account_page.dart';
 import 'nutrition/data/api_exceptions.dart';
@@ -39,6 +40,7 @@ class MainShell extends StatefulWidget {
     this.offClient,
     this.fatsecretApi,
     this.localDb,
+    this.themeController,
   });
 
   final String accessToken;
@@ -54,6 +56,9 @@ class MainShell extends StatefulWidget {
   /// Restaurant/chain search source (KAN-67), forwarded to the nutrition tab.
   final FatSecretClient? fatsecretApi;
   final FoodLocalDb? localDb;
+
+  /// Null hides the theme row in settings.
+  final ThemeController? themeController;
 
   @override
   State<MainShell> createState() => _MainShellState();
@@ -167,6 +172,7 @@ class _MainShellState extends State<MainShell> {
             preferencesApi: _preferencesApi,
             authService: widget.authService,
             initialPreferences: _prefs,
+            themeController: widget.themeController,
             onLogout: widget.onLogout,
             onAccountDeleted: _handleAccountDeleted,
             onSaved: (prefs) => setState(() => _prefs = prefs),
@@ -192,28 +198,32 @@ class _ShellNavBar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
-        border: Border(top: BorderSide(color: LuminaHealthColors.hairline)),
+        color: scheme.surfaceContainerLow,
+        border: Border(top: BorderSide(color: scheme.outline)),
       ),
       child: SafeArea(
         top: false,
-        // No fixed bar height: each item enforces a 64px minimum but grows
+        // No fixed bar height: each item enforces a 52px minimum but grows
         // with the label at large system font sizes (KAN-62).
-        child: Row(
-          children: [
-            _ShellNavItem(
-              asset: 'assets/bar/track.svg',
-              label: 'Nutrition',
-              selected: index == 0,
-              onTap: () => onSelect(0),
-            ),
-            _ShellNavItem(
-              asset: 'assets/bar/settings.svg',
-              label: 'Settings',
-              selected: index == 1,
-              onTap: () => onSelect(1),
-            ),
-          ],
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _ShellNavItem(
+                asset: 'assets/bar/track.svg',
+                label: 'Nutrition',
+                selected: index == 0,
+                onTap: () => onSelect(0),
+              ),
+              Container(width: 1, color: AppPalette.of(context).hairline),
+              _ShellNavItem(
+                asset: 'assets/bar/settings.svg',
+                label: 'Settings',
+                selected: index == 1,
+                onTap: () => onSelect(1),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -236,9 +246,9 @@ class _ShellNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = selected
-        ? LuminaHealthColors.primary
-        : theme.colorScheme.onSurfaceVariant;
+    final scheme = theme.colorScheme;
+    // Enlarged labels need the item's full width, so the icon moves above.
+    final stacked = MediaQuery.textScalerOf(context).scale(10) > 13;
     return Expanded(
       child: Semantics(
         button: true,
@@ -249,28 +259,53 @@ class _ShellNavItem extends StatelessWidget {
           // The Semantics wrapper above carries the label; excluding the
           // child keeps TalkBack from announcing it twice.
           child: ExcludeSemantics(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 64),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SvgPicture.asset(
-                      asset,
-                      height: 24,
-                      colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 52),
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(
+                    width: 2,
+                    color: scheme.primary.withValues(alpha: selected ? 1 : 0),
+                  ),
+                ),
+              ),
+              child: Flex(
+                direction: stacked ? Axis.vertical : Axis.horizontal,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SvgPicture.asset(
+                    asset,
+                    height: 18,
+                    colorFilter: ColorFilter.mode(
+                      selected ? scheme.primary : scheme.onSurfaceVariant,
+                      BlendMode.srcIn,
                     ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
+                  ),
+                  SizedBox.square(
+                    dimension: stacked ? AppSpacing.xs : AppSpacing.sm,
+                  ),
+                  Flexible(
+                    child: Text(
                       label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(color: color),
+                      style:
+                          (selected
+                                  ? theme.textTheme.titleLarge
+                                  : theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w500,
+                                    ))
+                              ?.copyWith(
+                                fontSize: 14,
+                                letterSpacing: 0,
+                                color: selected
+                                    ? scheme.onSurface
+                                    : scheme.onSurfaceVariant,
+                              ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),

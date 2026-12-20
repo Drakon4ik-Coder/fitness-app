@@ -171,7 +171,10 @@ class _MealDetailSheetState extends State<MealDetailSheet> {
               ),
               for (final option in targets)
                 ListTile(
-                  leading: Icon(option.icon, color: option.color),
+                  leading: Icon(
+                    option.icon,
+                    color: mealTypeAccent(ctx, option.meal),
+                  ),
                   title: Text(option.label),
                   onTap: () => Navigator.of(ctx).pop(option.name),
                 ),

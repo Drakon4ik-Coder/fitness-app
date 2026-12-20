@@ -77,27 +77,30 @@ dev_dependencies:
   sqflite_common_ffi: ^2.4.0+3
 
 # App icon generation config. Run: dart run flutter_launcher_icons
+# Both PNGs are assets/icon/mark.svg at 58% of the canvas height, which keeps
+# the mark inside the safe zone of every Android icon mask.
 flutter_launcher_icons:
   android: true
   ios: true
   image_path: "assets/icon/icon.png"
-  adaptive_icon_background: "#050E17"
+  adaptive_icon_background: "#14211C"
   adaptive_icon_foreground: "assets/icon/icon_foreground.png"
   remove_alpha_ios: true
 
 # Native splash config. Run: dart run flutter_native_splash:create
 # Generates crisp, correctly-sized splash assets for every platform
 # (incl. Android 12+ values-v31) so the OS no longer upscales the launcher
-# icon. The app is dark-only, so light and dark variants are identical.
+# icon. The background is the default theme's (Sardine Tin), whatever the OS
+# light/dark setting: the splash shows before the chosen theme is loaded.
 flutter_native_splash:
-  color: "#050E17"
+  color: "#0D1613"
   image: assets/icon/icon_foreground.png
-  color_dark: "#050E17"
+  color_dark: "#0D1613"
   image_dark: assets/icon/icon_foreground.png
   android_12:
-    color: "#050E17"
+    color: "#0D1613"
     image: assets/icon/icon_foreground.png
-    color_dark: "#050E17"
+    color_dark: "#0D1613"
     image_dark: assets/icon/icon_foreground.png
 
 # For information on the generic Dart part of this file, see the

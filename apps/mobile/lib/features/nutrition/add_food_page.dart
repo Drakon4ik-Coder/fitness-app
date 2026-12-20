@@ -950,7 +950,10 @@ class _AddFoodPageState extends State<AddFoodPage> {
             mainAxisSize: MainAxisSize.min,
             children: MealType.values.map((meal) {
               return ListTile(
-                leading: Icon(mealTypeIcon(meal), color: mealTypeAccent(meal)),
+                leading: Icon(
+                  mealTypeIcon(meal),
+                  color: mealTypeAccent(context, meal),
+                ),
                 title: Text(meal.label),
                 selected: meal == _selectedMeal,
                 selectedColor: Theme.of(context).colorScheme.primary,

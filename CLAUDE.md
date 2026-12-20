@@ -49,9 +49,14 @@ Mobile deps: `cd apps/mobile && flutter pub get`.
    enumeration defense). `ApiException.isNetworkError` classifies
    offline-vs-server-verdict and the outbox replay depends on it — preserve
    the classification exactly when refactoring error handling.
-10. **Theming.** Dark-only by design (`LuminaHealthTheme.dark()` fills the
-    light slot). Use `ui_system/` tokens and theme colors; do not add new
-    hardcoded `Color(...)`/`Colors.*` literals in feature code.
+10. **Theming.** The user picks one of the themes in `AppPalettes.all`
+    (default: Sardine Tin; some are light), and it applies whatever the OS
+    light/dark setting is. Never assume a dark background. Feature code asks
+    for a role, `Theme.of(context).colorScheme` or `AppPalette.of(context)`
+    (warning, hairlines, meal and focus accents); no `Color(...)`/`Colors.*`
+    literals and no `LuminaHealthColors`, which is only the Neon theme's raw
+    values. New themes go in `app_palette.dart`, where
+    `app_palette_test.dart` checks their contrast.
 11. **OFF (Open Food Facts) is rate-limited.** Enrichment is lazy
     (on-tap) on purpose; never make it eager. Respect
     `off_rate_limiter.dart`.

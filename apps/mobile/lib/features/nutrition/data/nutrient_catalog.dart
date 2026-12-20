@@ -472,10 +472,6 @@ class NutrientTotal {
     final ratio = value / spec.dailyTarget;
     return ratio.clamp(0.0, 1.0).toDouble();
   }
-
-  /// Whether the amount exceeds the daily target. How that reads (warn /
-  /// celebrate / neutral) is the user's call — see [overGoalTreatment].
-  bool get isOverTarget => amount != null && amount! > spec.dailyTarget;
 }
 
 /// Builds the catalog-aligned totals from the server's per-day `nutrients` map

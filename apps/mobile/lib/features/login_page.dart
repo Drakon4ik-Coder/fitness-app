@@ -6,6 +6,7 @@ import '../core/auth_service.dart';
 import '../core/auth_storage.dart';
 import '../core/google_auth_service.dart';
 import '../ui_components/ui_components.dart';
+import '../ui_system/app_palette.dart';
 import '../ui_system/tokens.dart';
 import 'forgot_password_page.dart';
 import 'register_page.dart';
@@ -169,7 +170,7 @@ class _LoginPageState extends State<LoginPage> {
             center: const Alignment(0, -0.2),
             radius: 1.0,
             colors: [
-              colorScheme.primary.withValues(alpha: 0.15),
+              AppPalette.of(context).ambientGlow(0.15),
               Colors.transparent,
             ],
           ),
@@ -350,10 +351,6 @@ class _LoginPageState extends State<LoginPage> {
                                 minimumSize: const Size.fromHeight(52),
                                 backgroundColor: colorScheme.primary,
                                 foregroundColor: colorScheme.onPrimary,
-                                elevation: 8,
-                                shadowColor: colorScheme.primary.withValues(
-                                  alpha: 0.5,
-                                ),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(
                                     AppRadius.md,

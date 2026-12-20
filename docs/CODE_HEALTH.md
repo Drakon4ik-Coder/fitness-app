@@ -91,6 +91,11 @@ Agents pattern-match. These are the patterns to match:
 > all `State` logic. Next step if they grow again: move the add-food submit /
 > enrich / scan flows into a plain controller class (the
 > `LiveSearchController` pattern).
+>
+> **Nutrition page redesign (Dec 2026).** The today page's `build()` is split
+> into itself, `_buildSummary` and `_buildMeals`, each under the ~80-line rule.
+> `today_meal_cards`, `focus_nutrients_card`, `GlowingProgressRing` and
+> `SpreadOrStack` were replaced, not kept alongside.
 
 **Problem (as found in the July 2026 audit; the line numbers below are from
 that snapshot and are stale; see the progress notes above for current
@@ -208,6 +213,9 @@ incomplete.
 > `ARCHITECTURE.md` was rewritten against verified code (the drift was wider
 > than listed below — the endpoint map, app table, and frontend tree were all
 > stale). Kept for the record; the going-forward rule lives in `/CLAUDE.md`.
+>
+> The dark-only note below is history: the app has selectable themes since
+> December 2026 (`ThemeController`, see `ARCHITECTURE.md`).
 
 **Problem.**
 - `live_search_controller.dart:19` cites "*CLAUDE.md: no Riverpod/go_router*"
@@ -257,9 +265,9 @@ CLAUDE.md instead — but removal is the recommendation.
 > `LuminaHealthColors.hairline` and all 8 uses migrated.
 
 - ~~`_openFoodDetail` duplicated~~ — extracted to `pushFoodDetailPage`.
-- ~~Hairline-border literal repeated~~ — now `LuminaHealthColors.hairline`.
+- ~~Hairline-border literal repeated~~ — now `AppPalette.hairline`.
 - ~~Inset-edge literal (`Colors.white @ 0.1`) hardcoded~~ — now
-  `LuminaHealthColors.innerHighlight` (KAN-41). The only raw white/black
+  `AppPalette.innerHighlight` (KAN-41). The only raw white/black
   left in nutrition feature code is the image stack in `add_food_page.dart`
   (legibility gradient, enrich scrim, name text over photos) — those are
   theme-independent by design.
