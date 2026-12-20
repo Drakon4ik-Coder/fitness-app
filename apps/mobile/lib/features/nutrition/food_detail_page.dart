@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 
 import '../../ui_components/ui_components.dart';
-import '../../ui_system/lumina_health_theme.dart';
+import '../../ui_system/app_palette.dart';
 import '../../ui_system/tokens.dart';
 import 'custom_food_page.dart';
 import 'data/api_exceptions.dart';
@@ -478,7 +478,10 @@ class _FoodDetailPageState extends State<FoodDetailPage> {
                 children: [
                   for (var i = 0; i < _servingRows.length; i++) ...[
                     if (i > 0)
-                      Divider(height: 1, color: LuminaHealthColors.hairline),
+                      Divider(
+                        height: 1,
+                        color: AppPalette.of(context).hairline,
+                      ),
                     Padding(
                       padding: const EdgeInsets.symmetric(
                         vertical: AppSpacing.sm,

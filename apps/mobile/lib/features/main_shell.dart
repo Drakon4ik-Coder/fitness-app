@@ -6,7 +6,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../core/access_token_claims.dart';
 import '../core/auth_interceptor.dart';
 import '../core/auth_service.dart';
-import '../ui_system/lumina_health_theme.dart';
+import '../core/theme_controller.dart';
+import '../ui_system/app_palette.dart';
 import '../ui_system/tokens.dart';
 import 'nutrition/account_page.dart';
 import 'nutrition/data/api_exceptions.dart';
@@ -39,6 +40,7 @@ class MainShell extends StatefulWidget {
     this.offClient,
     this.fatsecretApi,
     this.localDb,
+    this.themeController,
   });
 
   final String accessToken;
@@ -54,6 +56,9 @@ class MainShell extends StatefulWidget {
   /// Restaurant/chain search source (KAN-67), forwarded to the nutrition tab.
   final FatSecretClient? fatsecretApi;
   final FoodLocalDb? localDb;
+
+  /// Null hides the theme row in settings.
+  final ThemeController? themeController;
 
   @override
   State<MainShell> createState() => _MainShellState();
@@ -167,6 +172,7 @@ class _MainShellState extends State<MainShell> {
             preferencesApi: _preferencesApi,
             authService: widget.authService,
             initialPreferences: _prefs,
+            themeController: widget.themeController,
             onLogout: widget.onLogout,
             onAccountDeleted: _handleAccountDeleted,
             onSaved: (prefs) => setState(() => _prefs = prefs),
@@ -193,7 +199,7 @@ class _ShellNavBar extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: scheme.surfaceContainer,
-        border: Border(top: BorderSide(color: LuminaHealthColors.hairline)),
+        border: Border(top: BorderSide(color: AppPalette.of(context).hairline)),
       ),
       child: SafeArea(
         top: false,
@@ -237,7 +243,7 @@ class _ShellNavItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final color = selected
-        ? LuminaHealthColors.primary
+        ? theme.colorScheme.primary
         : theme.colorScheme.onSurfaceVariant;
     return Expanded(
       child: Semantics(

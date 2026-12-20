@@ -914,11 +914,18 @@ void main() {
       final icon = tester.widget<Icon>(find.byIcon(mealTypeIcon(meal)));
       expect(
         icon.color,
-        mealTypeAccent(meal),
+        mealTypeAccent(tester.element(find.byType(NutritionTodayPage)), meal),
         reason: '${meal.label} icon should use its meal accent',
       );
     }
-    final accents = MealType.values.map(mealTypeAccent).toSet();
+    final accents = MealType.values
+        .map(
+          (m) => mealTypeAccent(
+            tester.element(find.byType(NutritionTodayPage)),
+            m,
+          ),
+        )
+        .toSet();
     expect(accents, hasLength(MealType.values.length));
   });
 

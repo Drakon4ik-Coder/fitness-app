@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../../ui_system/lumina_health_theme.dart';
-
 /// Guards a settings sub-page against losing edits: while [dirty] is true the
 /// system back gesture and app-bar back button ask before discarding.
 ///
@@ -37,7 +35,7 @@ class UnsavedChangesScope extends StatelessWidget {
               TextButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
                 style: TextButton.styleFrom(
-                  foregroundColor: LuminaHealthColors.error,
+                  foregroundColor: Theme.of(context).colorScheme.error,
                 ),
                 child: const Text('Discard'),
               ),

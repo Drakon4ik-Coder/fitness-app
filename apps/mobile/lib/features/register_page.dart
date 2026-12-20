@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart' as url_launcher;
 
 import '../core/auth_service.dart';
 import '../ui_components/ui_components.dart';
+import '../ui_system/app_palette.dart';
 import '../ui_system/tokens.dart';
 
 Future<bool> _openExternal(Uri url) => url_launcher.launchUrl(
@@ -155,7 +156,7 @@ class _RegisterPageState extends State<RegisterPage> {
             center: const Alignment(0, -0.2),
             radius: 1.0,
             colors: [
-              colorScheme.primary.withValues(alpha: 0.15),
+              AppPalette.of(context).ambientGlow(0.15),
               Colors.transparent,
             ],
           ),
@@ -322,8 +323,6 @@ class _RegisterPageState extends State<RegisterPage> {
                         minimumSize: const Size.fromHeight(52),
                         backgroundColor: colorScheme.primary,
                         foregroundColor: colorScheme.onPrimary,
-                        elevation: 8,
-                        shadowColor: colorScheme.primary.withValues(alpha: 0.5),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(AppRadius.md),
                         ),

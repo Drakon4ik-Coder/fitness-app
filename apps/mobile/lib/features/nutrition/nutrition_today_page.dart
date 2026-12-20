@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/auth_interceptor.dart';
 import '../../ui_components/ui_components.dart';
-import '../../ui_system/lumina_health_theme.dart';
+import '../../ui_system/app_palette.dart';
 import '../../ui_system/tokens.dart';
 import 'add_food_page.dart';
 import 'data/api_exceptions.dart';
@@ -748,7 +748,7 @@ class _NutritionTodayPageState extends State<NutritionTodayPage> {
           name: meal.label,
           mealType: meal,
           icon: mealTypeIcon(meal),
-          color: mealTypeAccent(meal),
+          color: mealTypeAccent(context, meal),
           entries: meals[meal.wireName] ?? const [],
         ),
     ];
@@ -775,7 +775,7 @@ class _NutritionTodayPageState extends State<NutritionTodayPage> {
         ? (eatenKcal / kcalBudget).clamp(0.0, 1.0).toDouble()
         : 0.0;
     final Color ringColor = kcalOver
-        ? LuminaHealthColors.warning
+        ? AppPalette.of(context).warning
         : scheme.primary;
     final focusSummaries = _buildFocusSummaries(totals);
     final mealSummaries = _buildMealSummaries();
@@ -804,7 +804,7 @@ class _NutritionTodayPageState extends State<NutritionTodayPage> {
                     center: Alignment.topCenter,
                     radius: 1.0,
                     colors: [
-                      LuminaHealthColors.primary.withValues(alpha: 0.08),
+                      AppPalette.of(context).ambientGlow(0.08),
                       Colors.transparent,
                     ],
                     stops: const [0.0, 0.65],
@@ -830,9 +830,7 @@ class _NutritionTodayPageState extends State<NutritionTodayPage> {
                           child: Text(
                             'SYMBIO',
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: LuminaHealthColors.primary.withValues(
-                                alpha: 0.6,
-                              ),
+                              color: scheme.primary.withValues(alpha: 0.6),
                               letterSpacing: 2.0,
                               fontWeight: FontWeight.bold,
                               fontSize: 10,

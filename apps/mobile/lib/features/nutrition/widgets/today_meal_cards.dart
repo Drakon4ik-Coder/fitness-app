@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../ui_components/ui_components.dart';
-import '../../../ui_system/lumina_health_theme.dart';
+import '../../../ui_system/app_palette.dart';
 import '../../../ui_system/tokens.dart';
 import '../data/food_models.dart';
 import '../data/nutrition_api_service.dart';
@@ -128,7 +128,7 @@ class TodayMealCard extends StatelessWidget {
           decoration: BoxDecoration(
             color: scheme.surfaceContainerLow.withValues(alpha: 0.8),
             borderRadius: BorderRadius.circular(AppRadius.lg),
-            border: Border.all(color: LuminaHealthColors.hairline),
+            border: Border.all(color: AppPalette.of(context).hairline),
           ),
           clipBehavior: Clip.antiAlias,
           padding: const EdgeInsets.all(AppSpacing.md),
@@ -139,7 +139,9 @@ class TodayMealCard extends StatelessWidget {
                 height: 64,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(AppRadius.md),
-                  border: Border.all(color: LuminaHealthColors.innerHighlight),
+                  border: Border.all(
+                    color: AppPalette.of(context).innerHighlight,
+                  ),
                 ),
                 clipBehavior: Clip.antiAlias,
                 // FoodImage adds the loading placeholder + retry-on-error the

@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import '../../../ui_components/ui_components.dart';
-import '../../../ui_system/lumina_health_theme.dart';
+import '../../../ui_system/app_palette.dart';
 import '../../../ui_system/tokens.dart';
 
 // Today page: calorie ring hero (KAN-124: extracted from
@@ -107,7 +107,7 @@ class TodayHeroSection extends StatelessWidget {
                                   fontWeight: FontWeight.w800,
                                   height: 1,
                                   color: kcalOver
-                                      ? LuminaHealthColors.warning
+                                      ? AppPalette.of(context).warning
                                       : null,
                                 ),
                               ),
@@ -118,7 +118,7 @@ class TodayHeroSection extends StatelessWidget {
                                   fontWeight: FontWeight.bold,
                                   letterSpacing: 2.0,
                                   color: kcalOver
-                                      ? LuminaHealthColors.warning
+                                      ? AppPalette.of(context).warning
                                       : scheme.onSurfaceVariant,
                                 ),
                               ),
@@ -164,7 +164,7 @@ class TodayHeroSection extends StatelessWidget {
                 child: _KcalStat(
                   label: 'BURNED',
                   kcal: burnedKcal!,
-                  color: LuminaHealthColors.tertiary,
+                  color: scheme.tertiary,
                   alignment: CrossAxisAlignment.end,
                 ),
               ),

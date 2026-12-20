@@ -87,13 +87,16 @@ class _GlowingProgressRingPainter extends CustomPainter {
       return;
     }
 
-    final glowPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = thickness + 4
-      ..strokeCap = StrokeCap.round
-      ..color = glowColor.withValues(alpha: 0.55)
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, glowSigma);
-    canvas.drawArc(rect, startAngle, sweepAngle, false, glowPaint);
+    // Flat themes set the glow to 0, which a blur filter doesn't accept.
+    if (glowSigma > 0) {
+      final glowPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = thickness + 4
+        ..strokeCap = StrokeCap.round
+        ..color = glowColor.withValues(alpha: 0.55)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, glowSigma);
+      canvas.drawArc(rect, startAngle, sweepAngle, false, glowPaint);
+    }
 
     final progressPaint = Paint()
       ..style = PaintingStyle.stroke

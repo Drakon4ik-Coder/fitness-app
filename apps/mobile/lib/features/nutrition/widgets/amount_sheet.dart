@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../ui_system/lumina_health_theme.dart';
+import '../../../ui_system/app_palette.dart';
 import '../../../ui_system/tokens.dart';
 import '../data/food_models.dart';
 import '../data/nutrient_catalog.dart';
@@ -163,30 +163,30 @@ IconData mealTypeIcon(MealType meal) => switch (meal) {
   MealType.snacks => Icons.emoji_food_beverage,
 };
 
-/// Accent color for each meal slot (KAN-3), drawn from the theme's existing
-/// four-accent set so no new literals enter feature code and contrast on dark
-/// surfaces is already proven. The mapping follows the day: orange sunrise for
-/// breakfast, the green brand midday for lunch, purple evening for dinner,
-/// cyan for snacks. Color never carries the meaning alone — every surface
-/// pairs it with the meal's [mealTypeIcon] and label.
-Color mealTypeAccent(MealType meal) => switch (meal) {
-  MealType.breakfast => LuminaHealthColors.tertiary,
-  MealType.lunch => LuminaHealthColors.primary,
-  MealType.dinner => LuminaHealthColors.secondary,
-  MealType.snacks => LuminaHealthColors.quaternary,
-};
+/// Accent color for each meal slot (KAN-3), from the selected theme. Color
+/// never carries the meaning alone: every surface pairs it with the meal's
+/// [mealTypeIcon] and label.
+Color mealTypeAccent(BuildContext context, MealType meal) {
+  final meals = AppPalette.of(context).meals;
+  return switch (meal) {
+    MealType.breakfast => meals.breakfast,
+    MealType.lunch => meals.lunch,
+    MealType.dinner => meals.dinner,
+    MealType.snacks => meals.snacks,
+  };
+}
 
-/// The meal types an entry can be moved between, with their display label,
-/// icon, and accent (matching the meal cards on the today page). Keyed by the
+/// The meal types an entry can be moved between, with their display label
+/// and icon (matching the meal cards on the today page). Keyed by the
 /// backend `meal_type` name.
-final List<({String name, String label, IconData icon, Color color})>
+final List<({MealType meal, String name, String label, IconData icon})>
 kMealTypeOptions = [
   for (final meal in MealType.values)
     (
+      meal: meal,
       name: meal.wireName,
       label: meal.label,
       icon: mealTypeIcon(meal),
-      color: mealTypeAccent(meal),
     ),
 ];
 
@@ -611,7 +611,9 @@ class _AmountSheetState extends State<AmountSheet> {
                       avatar: Icon(
                         option.icon,
                         size: 18,
-                        color: selected ? scheme.onPrimary : option.color,
+                        color: selected
+                            ? scheme.onPrimary
+                            : mealTypeAccent(context, option.meal),
                       ),
                       selected: selected,
                       showCheckmark: false,
@@ -815,8 +817,8 @@ class _AmountSheetState extends State<AmountSheet> {
                             value: focusAmounts[i],
                             unit: focusSpecs[i].unit,
                             color:
-                                LuminaHealthColors.focusAccents[i %
-                                    LuminaHealthColors.focusAccents.length],
+                                AppPalette.of(context).focusAccents[i %
+                                    AppPalette.of(context).focusAccents.length],
                           ),
                       ],
                     ),

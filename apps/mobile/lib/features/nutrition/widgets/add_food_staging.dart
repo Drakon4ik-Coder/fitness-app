@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
-import '../../../ui_system/lumina_health_theme.dart';
+import '../../../ui_system/app_palette.dart';
 import '../../../ui_system/tokens.dart';
 import '../data/food_models.dart';
 import '../data/nutrient_catalog.dart';
@@ -63,7 +63,10 @@ class MealTypeSelectorTile extends StatelessWidget {
                 children: [
                   // The selected meal's own icon + accent (KAN-3) so the
                   // destination reads at a glance, matching the today page.
-                  Icon(mealTypeIcon(meal), color: mealTypeAccent(meal)),
+                  Icon(
+                    mealTypeIcon(meal),
+                    color: mealTypeAccent(context, meal),
+                  ),
                   const SizedBox(width: AppSpacing.md),
                   Flexible(
                     child: Text(
@@ -182,8 +185,8 @@ class StagedSummaryBento extends StatelessWidget {
                         focusSpecs[i].unit,
                       ),
                       color:
-                          LuminaHealthColors.focusAccents[i %
-                              LuminaHealthColors.focusAccents.length],
+                          AppPalette.of(context).focusAccents[i %
+                              AppPalette.of(context).focusAccents.length],
                       progress:
                           (focusTotals[i] /
                                   (focusSpecs[i].dailyTarget *

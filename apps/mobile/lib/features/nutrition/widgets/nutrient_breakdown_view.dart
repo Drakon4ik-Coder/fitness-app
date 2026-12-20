@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../ui_system/lumina_health_theme.dart';
+import '../../../ui_system/app_palette.dart';
 import '../../../ui_system/tokens.dart';
 import '../data/nutrient_catalog.dart';
 
@@ -118,7 +118,7 @@ class NutrientGroupSection extends StatelessWidget {
           decoration: BoxDecoration(
             color: scheme.surfaceContainerLow.withValues(alpha: 0.5),
             borderRadius: BorderRadius.circular(AppRadius.lg),
-            border: Border.all(color: LuminaHealthColors.hairline),
+            border: Border.all(color: AppPalette.of(context).hairline),
           ),
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.md,
@@ -128,7 +128,7 @@ class NutrientGroupSection extends StatelessWidget {
             children: [
               for (var i = 0; i < totals.length; i++) ...[
                 if (i > 0)
-                  Divider(height: 1, color: LuminaHealthColors.hairline),
+                  Divider(height: 1, color: AppPalette.of(context).hairline),
                 NutrientRow(
                   total: totals[i],
                   onTap: onNutrientTap == null || !totals[i].hasData
@@ -179,10 +179,10 @@ class NutrientRow extends StatelessWidget {
     final Color barColor = incomplete
         ? scheme.primary.withValues(alpha: 0.35)
         : over
-        ? LuminaHealthColors.warning
+        ? AppPalette.of(context).warning
         : scheme.primary;
     final valueColor = over
-        ? LuminaHealthColors.warning
+        ? AppPalette.of(context).warning
         : (hasData ? scheme.onSurface : scheme.onSurfaceVariant);
 
     // Incomplete totals lead with "~" (at least this much) and a "partial"

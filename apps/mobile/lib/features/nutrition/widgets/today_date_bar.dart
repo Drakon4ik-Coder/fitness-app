@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../../../ui_system/lumina_health_theme.dart';
+import '../../../ui_system/app_palette.dart';
 import '../../../ui_system/tokens.dart';
 
 // Today page: pinned date bar and the pending-sync chip (KAN-124:
@@ -50,7 +50,7 @@ class TodayDateBar extends StatelessWidget {
           IconButton(
             tooltip: 'Previous day',
             icon: const Icon(Icons.chevron_left),
-            color: LuminaHealthColors.primary,
+            color: scheme.primary,
             onPressed: onPreviousDay,
           ),
           Expanded(
@@ -74,7 +74,7 @@ class TodayDateBar extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleLarge?.copyWith(
-                          color: LuminaHealthColors.primary,
+                          color: scheme.primary,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -108,7 +108,7 @@ class TodayDateBar extends StatelessWidget {
           IconButton(
             tooltip: 'Next day',
             icon: const Icon(Icons.chevron_right),
-            color: isToday ? null : LuminaHealthColors.primary,
+            color: isToday ? null : scheme.primary,
             onPressed: isToday ? null : onNextDay,
           ),
         ],
@@ -163,7 +163,7 @@ class PendingSyncChip extends StatelessWidget {
         decoration: BoxDecoration(
           color: scheme.surfaceContainerHigh.withValues(alpha: 0.8),
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: LuminaHealthColors.hairline),
+          border: Border.all(color: AppPalette.of(context).hairline),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,

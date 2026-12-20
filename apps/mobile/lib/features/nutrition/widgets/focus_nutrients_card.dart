@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../../../ui_system/lumina_health_theme.dart';
+import '../../../ui_system/app_palette.dart';
 import '../../../ui_system/tokens.dart';
 import '../data/nutrient_catalog.dart';
 import 'nutrient_breakdown_view.dart' show formatNutrientValue;
@@ -25,7 +25,7 @@ class FocusSummary {
 
 /// The bordered focus-nutrients card: a single row of tiles for up to three,
 /// a 2×2 grid for four (four labels + values in one row would be cramped).
-/// Slot accents come from [LuminaHealthColors.focusAccents] so the card
+/// Slot accents come from [AppPalette.focusAccents] so the card
 /// matches the amount-sheet pills and add-meal summary.
 class FocusNutrientsCard extends StatelessWidget {
   const FocusNutrientsCard({
@@ -44,15 +44,17 @@ class FocusNutrientsCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow.withValues(alpha: 0.5),
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: LuminaHealthColors.hairline),
+        border: Border.all(color: AppPalette.of(context).hairline),
+        // Part of the neon look; on a light theme it reads as a grey smudge.
         boxShadow: [
-          BoxShadow(
-            color: LuminaHealthColors.hairline,
-            offset: const Offset(0, 2),
-            blurRadius: 4,
-            spreadRadius: 0,
-            blurStyle: BlurStyle.inner,
-          ),
+          if (AppPalette.of(context).glows)
+            BoxShadow(
+              color: AppPalette.of(context).hairline,
+              offset: const Offset(0, 2),
+              blurRadius: 4,
+              spreadRadius: 0,
+              blurStyle: BlurStyle.inner,
+            ),
         ],
       ),
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -75,8 +77,9 @@ class FocusNutrientsCard extends StatelessWidget {
               Expanded(
                 child: _FocusTile(
                   summary: summaries[i],
-                  accent: LuminaHealthColors
-                      .focusAccents[i % LuminaHealthColors.focusAccents.length],
+                  accent:
+                      AppPalette.of(context).focusAccents[i %
+                          AppPalette.of(context).focusAccents.length],
                   warnNutrients: warnNutrients,
                   stacked: stacked,
                   lineHeight: lineHeight,
@@ -181,17 +184,18 @@ String _valueText(FocusSummary summary) {
   NutrientSpec spec,
   Color accent,
   Set<String> warnNutrients,
+  AppPalette palette,
 ) {
   switch (overGoalTreatment(spec, warnNutrients)) {
     case OverGoalTreatment.warn:
       return (
-        textColor: LuminaHealthColors.warning,
-        barColor: LuminaHealthColors.warning,
+        textColor: palette.warning,
+        barColor: palette.warning,
         suffix: 'over',
       );
     case OverGoalTreatment.neutral:
       return (
-        textColor: LuminaHealthColors.onSurfaceVariant,
+        textColor: palette.scheme.onSurfaceVariant,
         barColor: accent,
         suffix: 'over',
       );
@@ -242,7 +246,12 @@ class _FocusTile extends StatelessWidget {
         ? 0.0
         : (amount / goal).clamp(0.0, 1.0).toDouble();
     final treatment = isOver
-        ? _overTreatmentColors(spec, accent, warnNutrients)
+        ? _overTreatmentColors(
+            spec,
+            accent,
+            warnNutrients,
+            AppPalette.of(context),
+          )
         : null;
     final barColor = incomplete
         ? accent.withValues(alpha: 0.35)

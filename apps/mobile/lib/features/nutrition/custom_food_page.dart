@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../ui_components/ui_components.dart';
-import '../../ui_system/lumina_health_theme.dart';
+import '../../ui_system/app_palette.dart';
 import '../../ui_system/tokens.dart';
 import 'data/food_models.dart';
 import 'data/nutrient_catalog.dart';
@@ -350,7 +350,7 @@ class _CustomFoodPageState extends State<CustomFoodPage> {
                     Icon(
                       Icons.info_outline,
                       size: 16,
-                      color: LuminaHealthColors.warning,
+                      color: AppPalette.of(context).warning,
                     ),
                     const SizedBox(width: AppSpacing.xs),
                     Expanded(
@@ -358,7 +358,7 @@ class _CustomFoodPageState extends State<CustomFoodPage> {
                         'Macros suggest ~${atwaterExpected.round()} kcal — '
                         'double-check the label.',
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: LuminaHealthColors.warning,
+                          color: AppPalette.of(context).warning,
                         ),
                       ),
                     ),

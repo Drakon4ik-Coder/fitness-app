@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import '../../../core/auth_service.dart';
 import '../../../core/google_auth_service.dart';
 import '../../../ui_components/ui_components.dart';
-import '../../../ui_system/lumina_health_theme.dart';
 import '../../../ui_system/tokens.dart';
 import 'change_password_page.dart';
 import 'settings_action_bar.dart';
@@ -161,7 +160,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             style: TextButton.styleFrom(
-              foregroundColor: LuminaHealthColors.error,
+              foregroundColor: Theme.of(context).colorScheme.error,
             ),
             child: const Text('Delete'),
           ),
@@ -355,7 +354,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                 icon: const Icon(Icons.delete_outline),
                 label: const Text('Delete account'),
                 style: TextButton.styleFrom(
-                  foregroundColor: LuminaHealthColors.error,
+                  foregroundColor: Theme.of(context).colorScheme.error,
                   minimumSize: const Size(0, 48),
                   alignment: Alignment.centerLeft,
                 ),
@@ -441,7 +440,7 @@ class _PasswordReauthDialogState extends State<_PasswordReauthDialog> {
         TextButton(
           onPressed: _busy ? null : _submit,
           style: TextButton.styleFrom(
-            foregroundColor: LuminaHealthColors.error,
+            foregroundColor: Theme.of(context).colorScheme.error,
           ),
           child: _busy
               ? const SizedBox(
