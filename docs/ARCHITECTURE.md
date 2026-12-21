@@ -18,7 +18,14 @@ fitness-app/
 ├── scripts/            # Dev tooling (githooks, ciqual generator, dev-phone)
 ├── ops/
 │   └── db-backup/      # Nightly pg_dump→rclone sidecar for prod (docs/OPERATIONS.md)
-├── .github/workflows/  # backend.yml, mobile.yml, mobile-staging.yml, mobile-release.yml,
+├── .github/workflows/  # backend.yml (Backend CI; its staging-update-trigger job auto-dispatches
+│                       # mobile-staging.yml when the contract changed since the last
+│                       # develop commit it cleared),
+│                       # mobile.yml, mobile-release.yml,
+│                       # mobile-staging.yml (Mobile Staging Distribution: manual, or
+│                       # auto-dispatched by Backend CI on contract changes, building
+│                       # only when breaking; raises staging's min build, then tags
+│                       # staging-build-N — KAN-142),
 │                       # deploy-server.yml, print-signing-sha.yml,
 │                       # weekly-drift.yml (the only CI cron: an inactivity auto-disable
 │                       # of a scheduled workflow must never take PR CI down with it),
@@ -202,7 +209,7 @@ Sign-In is registered per (application id, signing SHA-1): each flavor's id
 needs its own Android OAuth client in the Google Cloud project. Prod ships
 via `mobile-release.yml` (GitHub Releases APK + Play AAB); staging ships via
 `mobile-staging.yml` (Firebase App Distribution — setup steps in that file's
-header comment).
+header comment; the staging forced-update setup is in `docs/OPERATIONS.md`).
 
 Each API service creates its own `Dio` instance and calls
 `authInterceptor?.attachTo(_dio)` to wire up auth.

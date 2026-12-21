@@ -14,6 +14,12 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # Explicit so the weekly drift caller's wider grant (needed only by
+    # staging-update-trigger) never reaches third-party install steps here.
+    # pull-requests: read is what dorny/paths-filter needs on PRs.
+    permissions:
+      contents: read
+      pull-requests: read
     defaults:
       run:
         working-directory: apps/backend
@@ -152,6 +158,8 @@ jobs:
   # an --err-ignore file per oasdiff's breaking-changes docs.
   contract-compat:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -170,10 +178,85 @@ jobs:
           echo "Comparing against $TAG"
           git show "$TAG:contracts/openapi.yaml" > /tmp/released-openapi.yaml
           echo "found=true" >> "$GITHUB_OUTPUT"
-      - name: Breaking-change check (oasdiff)
+      # Without --fail-on a non-zero exit can only be a load/parse or image
+      # pull error. It stays blocking everywhere, so the warning below can't
+      # hide a broken spec behind a "breaking change" label.
+      - name: Load check (oasdiff)
         if: steps.released.outputs.found == 'true'
         run: |
           docker run --rm \
             -v /tmp/released-openapi.yaml:/base.yaml:ro \
             -v "$GITHUB_WORKSPACE/contracts/openapi.yaml":/revision.yaml:ro \
-            tufin/oasdiff breaking /base.yaml /revision.yaml --fail-on ERR
+            tufin/oasdiff breaking /base.yaml /revision.yaml > /dev/null
+      # On develop pushes a break only warns (KAN-142): Render's "deploy
+      # after checks pass" would otherwise hold staging back forever, and
+      # staging copes with breaks by force-updating its installs (see
+      # staging-update-trigger). Step-level, not job-level, so the job's
+      # check run stays green. PRs (incl. the develop→main release train)
+      # and main still block: prod must stay compatible with released apps.
+      - name: Breaking-change check (oasdiff)
+        if: steps.released.outputs.found == 'true'
+        continue-on-error: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        env:
+          DEVELOP_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        run: |
+          if docker run --rm \
+            -v /tmp/released-openapi.yaml:/base.yaml:ro \
+            -v "$GITHUB_WORKSPACE/contracts/openapi.yaml":/revision.yaml:ro \
+            tufin/oasdiff breaking /base.yaml /revision.yaml --fail-on ERR; then
+            exit 0
+          fi
+          if [ "$DEVELOP_PUSH" = true ]; then
+            echo "::warning title=Breaking API change::contracts/openapi.yaml breaks compatibility with the last release. Informational on develop (staging force-updates its installs); the develop→main release PR will block on it."
+          fi
+          exit 1
+
+  # Breaking contract changes on develop deploy to staging straight away, so
+  # staging installs need a matching build and a raised minimum (KAN-142).
+  # Only the cheap "did the contract change" filter lives here; the
+  # breaking verdict runs inside Mobile Staging Distribution's queued
+  # concurrency group, so quick successive merges collapse into one build.
+  # Dispatch rather than workflow_call: the staging build number is that
+  # workflow's own run_number and must stay monotonic.
+  staging-update-trigger:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    needs: [test, contract-compat]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the last cleared commit can be several pushes back
+          persist-credentials: false
+      - name: Dispatch Mobile Staging Distribution when the contract changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Diff from the last develop commit this job succeeded on, not from
+          # the push's `before`: a contract change whose own CI went red
+          # never got here, and the green push that follows must still
+          # carry it to staging.
+          PREV=""
+          # An API error counts as "not cleared", which only widens the diff
+          # range (an extra dispatch at worst, never a missed one).
+          for C in $(git rev-list --first-parent -n 20 "$SHA^" 2>/dev/null || true); do
+            OK=$(gh api "repos/$GH_REPO/commits/$C/check-runs?check_name=staging-update-trigger&filter=all" \
+              --jq '[.check_runs[] | select(.conclusion == "success")] | length' 2>/dev/null || echo 0)
+            if [ "${OK:-0}" -gt 0 ] 2>/dev/null; then PREV=$C; break; fi
+          done
+          if [ -z "$PREV" ]; then
+            # Unknown range: dispatch and let the staging workflow's own
+            # oasdiff verdict decide.
+            echo "no cleared develop commit in the last 20; dispatching"
+          elif git diff --quiet "$PREV" "$SHA" -- contracts/openapi.yaml; then
+            echo "contracts/openapi.yaml unchanged since $PREV; nothing to dispatch"
+            exit 0
+          fi
+          gh workflow run mobile-staging.yml --ref develop -f mode=auto -f sha="$SHA"
+          echo "Dispatched Mobile Staging Distribution (auto) for $SHA" >> "$GITHUB_STEP_SUMMARY"

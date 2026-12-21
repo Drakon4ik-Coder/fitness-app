@@ -5,15 +5,13 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart' as url_launcher;
 
 import 'app_log.dart';
+import 'environment.dart';
 import 'version_check_service.dart';
-
-/// Play listing for the Update button. The app is not on Play yet — finalize
-/// this URL (applicationId `uk.drakon4ik.symbio`) at Play launch.
-const kPlayStoreUrl =
-    'https://play.google.com/store/apps/details?id=uk.drakon4ik.symbio';
 
 Future<String> _platformBuildNumber() async =>
     (await PackageInfo.fromPlatform()).buildNumber;
+
+Uri? _configuredUpdateUrl() => EnvironmentConfig.updateUrl;
 
 Future<bool> _openExternal(Uri url) => url_launcher.launchUrl(
   url,
@@ -35,8 +33,10 @@ class UpdateGate extends StatefulWidget {
     this.versionService,
     Future<String> Function()? loadBuildNumber,
     Future<bool> Function(Uri url)? openUrl,
+    Uri? Function()? resolveUpdateUrl,
   }) : loadBuildNumber = loadBuildNumber ?? _platformBuildNumber,
-       openUrl = openUrl ?? _openExternal;
+       openUrl = openUrl ?? _openExternal,
+       resolveUpdateUrl = resolveUpdateUrl ?? _configuredUpdateUrl;
 
   final Widget child;
 
@@ -47,9 +47,15 @@ class UpdateGate extends StatefulWidget {
   /// pass a fake to avoid the platform channel.
   final Future<String> Function() loadBuildNumber;
 
-  /// Opens the Play listing in the external browser/store; tests pass a fake
-  /// to capture it.
+  /// Opens the update destination in the external browser/store; tests pass
+  /// a fake to capture it.
   final Future<bool> Function(Uri url) openUrl;
+
+  /// Where the Update button points (Play, or the staging Firebase invite);
+  /// null means there is no safe destination, so the dialog shows install
+  /// instructions instead of a button. Tests inject a fixed answer because
+  /// the real one is baked in at compile time.
+  final Uri? Function() resolveUpdateUrl;
 
   @override
   State<UpdateGate> createState() => _UpdateGateState();
@@ -89,7 +95,10 @@ class _UpdateGateState extends State<UpdateGate> {
       showDialog<void>(
         context: context,
         barrierDismissible: false,
-        builder: (context) => _ForcedUpdateDialog(openUrl: widget.openUrl),
+        builder: (context) => _ForcedUpdateDialog(
+          updateUrl: widget.resolveUpdateUrl(),
+          openUrl: widget.openUrl,
+        ),
       ),
     );
   }
@@ -99,12 +108,14 @@ class _UpdateGateState extends State<UpdateGate> {
 }
 
 class _ForcedUpdateDialog extends StatelessWidget {
-  const _ForcedUpdateDialog({required this.openUrl});
+  const _ForcedUpdateDialog({required this.updateUrl, required this.openUrl});
 
+  final Uri? updateUrl;
   final Future<bool> Function(Uri url) openUrl;
 
   @override
   Widget build(BuildContext context) {
+    final updateUrl = this.updateUrl;
     // PopScope + the non-dismissible barrier make the dialog inescapable:
     // the gate only ever opens on a definitive too-old verdict, and the app
     // underneath may no longer speak the server's API.
@@ -112,16 +123,25 @@ class _ForcedUpdateDialog extends StatelessWidget {
       canPop: false,
       child: AlertDialog(
         title: const Text('Update required'),
-        content: const Text(
-          'This version of Symbio is no longer supported. Please update to '
-          'the latest version to continue.',
+        // Without a URL there is nothing to tap, so the text has to carry the
+        // instruction; the dialog stays blocking either way.
+        content: Text(
+          updateUrl != null
+              ? 'This version of Symbio is no longer supported. Please update '
+                    'to the latest version to continue.'
+              : 'This version of Symbio is no longer supported. Open the '
+                    'Firebase App Tester app or your latest invite email to '
+                    'install the update.',
         ),
-        actions: [
-          FilledButton(
-            onPressed: () => openUrl(Uri.parse(kPlayStoreUrl)),
-            child: const Text('Update'),
-          ),
-        ],
+        // null rather than [] so AlertDialog drops the empty button bar.
+        actions: updateUrl == null
+            ? null
+            : [
+                FilledButton(
+                  onPressed: () => openUrl(updateUrl),
+                  child: const Text('Update'),
+                ),
+              ],
       ),
     );
   }
