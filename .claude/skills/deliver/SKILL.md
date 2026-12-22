@@ -1,6 +1,6 @@
 ---
 name: deliver
-description: Deliver groomed KAN tickets as review-ready PRs - Gemini (via the delegate-gemini skill) writes each Subtask in a disposable worktree, this Claude Opus session reviews every diff and makes the calls, then loops make check plus two independent reviews (Gemini Carbon high and Opus 5.5 high) with delegated fixes until the branch is safe to merge, and opens a PR into develop whose body carries everything the user needs to review, including every vulnerability found and how it was fixed, then stays with the PR (bot review comments like cubic, merge conflicts, CI) until checks are green, it is mergeable and every review thread is answered and resolved. Never merges. Use when the user says deliver, build or implement a groomed ticket, work the groomed queue, or invokes /deliver [KAN-<n>]. Step 2 of the idea-to-PR pipeline after /groom.
+description: Deliver groomed KAN tickets as review-ready PRs - Gemini (via the delegate-gemini skill) writes each Subtask in a disposable worktree, this Claude Opus session reviews every diff and makes the calls, then loops make check plus two independent reviews (Gemini Carbon high and Claude Opus high) with delegated fixes until the branch is safe to merge, and opens a PR into develop whose body carries everything the user needs to review, including every vulnerability found and how it was fixed, then stays with the PR (bot review comments like cubic, merge conflicts, CI) until checks are green, it is mergeable and every review thread is answered and resolved. Never merges. Use when the user says deliver, build or implement a groomed ticket, work the groomed queue, or invokes /deliver [KAN-<n>]. Step 2 of the idea-to-PR pipeline after /groom.
 ---
 
 # Deliver groomed tickets (spec → PR)
@@ -18,7 +18,7 @@ too: Claude only writes code itself after Gemini has failed twice.
 | Job | Model |
 |---|---|
 | All delegated work: units, fixes, retries | `gemini-4-neon-medium` |
-| Branch review, both every round | `gemini-4-carbon-high` and Claude Opus 5.5 at `high` |
+| Branch review, both every round | `gemini-4-carbon-high` and this session's Claude Opus at `high` |
 
 Read the `delegate-gemini` skill before the first dispatch.
 Below, `<delegate>` is `.claude/skills/delegate-gemini/delegate.sh` in the
@@ -221,7 +221,7 @@ written down, so neither steers the other.
   `-n` matters: without it an exhausted quota silently swaps Carbon for
   Sonnet. A non-zero exit, or output without a `VERDICT:` line, is a failed
   review, not a clean one. Retry once. Expect 10+ minutes even for ~500 lines.
-- **Claude Opus 5.5 (high), in this session.** Run the `code-review` skill at
+- **Claude Opus (high), in this session.** Run the `code-review` skill at
   `high` on the branch's diff against `origin/develop`, then the
   `security-review` skill, then your own pass driven by the ticket's Security
   section and this checklist: object-level authorization on every new/changed

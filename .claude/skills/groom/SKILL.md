@@ -17,8 +17,9 @@ anybody anything.
 ## Jira access
 
 Use the Atlassian MCP tools (`getJiraIssue`, `editJiraIssue`,
-`createJiraIssue`, `transitionJiraIssue`, `addCommentToJiraIssue`,
-`createIssueLink`). Get the cloudId once with `getAccessibleAtlassianResources`.
+`createJiraIssue`, `transitionJiraIssue`, `addOrEditJiraIssueComment`; find the
+issue-link operation with `discover`). Get the cloudId once with
+`getAccessibleAtlassianResources`.
 Project `KAN`. Statuses: `To Do` → `Planned next` → `In Progress` →
 `In Review` → `Done`. Issue types: Task, Bug, Story, Epic, Subtask.
 
@@ -113,7 +114,7 @@ Original idea   — the untouched ticket text
 ```
 
 Then **create each Subtask as a Jira issue** (`createJiraIssue` with
-`issueTypeName: "Subtask"` and `parent: "KAN-<n>"`), in dependency order, and
+`issueType: "Subtask"` and `parent: "KAN-<n>"`), in dependency order, and
 put the created keys into the parent's Subtasks section. `/deliver` finds the
 work units by reading the parent's child issues — a Subtasks list that only
 exists as text in the description means it runs the parent as one unit.
