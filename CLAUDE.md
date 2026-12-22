@@ -64,7 +64,7 @@ Mobile deps: `cd apps/mobile && flutter pub get`.
   (interactive: Claude restates the goal via `in-your-own-words` and the user
   confirms it, then scope, questions, Subtasks, label `groomed`, Planned
   next) → `/deliver` (Gemini Neon medium writes via `delegate-gemini`, Claude
-  Opus gates each diff, then Gemini Carbon high and Opus 5.5 high both review
+  Opus gates each diff, then Gemini Carbon high and Claude Opus high both review
   the branch, fixes are delegated, and that repeats until it is safe to
   merge; PR into `develop`, In Review, then
   follow-through: Auto-fix on, every review comment (bots included) fixed

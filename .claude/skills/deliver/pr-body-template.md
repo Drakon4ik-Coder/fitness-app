@@ -10,7 +10,7 @@ Delete these comments.
 <2–4 sentences: what the user can now do / what changed, and the single
 thing the reviewer most needs to look at.> Jira: [KAN-<n>](<site url from getAccessibleAtlassianResources>/browse/KAN-<n>)
 
-**Safe to merge:** <yes, at `<sha>` after <r> review rounds (Carbon high + Opus 5.5 high) / not yet: why>
+**Safe to merge:** <yes, at `<sha>` after <r> review rounds (Carbon high + <the session's Opus version> high) / not yet: why>
 
 ## Problem
 
