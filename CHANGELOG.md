@@ -30,4 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - 
 
 ### Security
+- Staging database: row-level security on every table and no access for
+  Supabase's public API roles, enforced for future tables too.
 - 

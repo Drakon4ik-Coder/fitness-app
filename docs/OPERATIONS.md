@@ -54,6 +54,24 @@ Open Render dashboard → `fitness-backend` → **Settings** and confirm:
 If the service is not Blueprint-synced, `render.yaml` does not apply
 automatically and these settings must be configured by hand.
 
+## Staging database access (Supabase)
+
+Supabase publishes every table in `public` through its own REST API and, by
+default, gives that API's `anon` and `authenticated` roles full access. Only
+Django should reach this database, so migration `accounts/0008` turns on
+row-level security (RLS) for every table, revokes those roles' access, and
+installs an event trigger (`symbio_enable_rls`) that turns RLS on for every
+new table. New models need nothing extra. Django owns the tables, so RLS does
+not affect it. The migration does nothing on databases without an `anon`
+role, such as prod.
+
+Two kinds of Supabase notice are expected and need no action:
+
+- **RLS Enabled No Policy** (info): having no policies is what keeps everyone
+  but Django out. Don't add one to silence it.
+- **Unused Index** (info): staging has too little traffic to use them, and
+  Django creates most of them for foreign keys and unique text columns.
+
 ## Staging keep-alive
 
 Supabase free tier pauses after ~7 idle days (an idle pause took staging
