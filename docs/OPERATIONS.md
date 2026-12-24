@@ -23,7 +23,8 @@ that window is small, but it is real; pinning the checkout to
 `workflow_run.head_sha` is tracked in KAN-147.
 
 Each deploy ends with a **Smoke check** step that polls
-`http://localhost:8001/health/?db=1` up to 24 times, waiting 5 s after
+`http://localhost:8001/health/?db=1` (with `Host: symbio.drakon4ik.uk`,
+because `ALLOWED_HOSTS` rejects `localhost`) up to 24 times, waiting 5 s after
 each failed attempt, and fails the run (red run + GitHub failure email) if
 it never returns 200. A failing check takes ~2 min when requests fail fast
 (connection refused, 503) and up to ~6 min when every request hits its
