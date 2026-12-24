@@ -47,10 +47,13 @@ jobs:
 
       # Proves both the backend process and its DB came up healthy; a red run
       # emails the owner.
+      # The Host header is needed because prod's ALLOWED_HOSTS lists only the
+      # public name: Django answers a bare localhost request with 400, which
+      # would fail every deploy, healthy or not.
       - name: Smoke check
         run: |
           for i in $(seq 1 24); do
-            if curl -fsS --max-time 10 "http://localhost:8001/health/?db=1"; then
+            if curl -fsS --max-time 10 -H "Host: symbio.drakon4ik.uk" "http://localhost:8001/health/?db=1"; then
               exit 0
             fi
             sleep 5
