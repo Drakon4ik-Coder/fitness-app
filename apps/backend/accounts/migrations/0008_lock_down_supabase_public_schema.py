@@ -104,8 +104,9 @@ def _lock_down(apps, schema_editor):
 
 def _drop_trigger(apps, schema_editor):
     # Existing tables stay locked: undoing a migration must never republish
-    # user data.
-    if _is_supabase(schema_editor):
+    # user data. Not gated on `anon` like the forward path: the trigger must go
+    # even if that role was removed since.
+    if schema_editor.connection.vendor == "postgresql":
         schema_editor.execute(_DROP_TRIGGER, params=None)
 
 
